@@ -51,10 +51,22 @@ def _sanitize(obj, depth=0):
 
 
 def _get_client_ip(request) -> str | None:
+    import ipaddress
+
     xff = request.META.get("HTTP_X_FORWARDED_FOR")
-    if xff:
-        return xff.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR")
+    raw_ip = xff.split(",")[0].strip() if xff else (request.META.get("REMOTE_ADDR") or "").strip()
+    if not raw_ip:
+        return None
+    # Azure App Service often appends :port to IPv4 (e.g. "103.240.12.34:54321")
+    if raw_ip.startswith("[") and "]" in raw_ip:
+        raw_ip = raw_ip[1:raw_ip.index("]")]
+    elif raw_ip.count(":") == 1:
+        raw_ip = raw_ip.split(":", 1)[0]
+    try:
+        ipaddress.ip_address(raw_ip)
+        return raw_ip
+    except ValueError:
+        return None
 
 
 def _parse_device(user_agent: str) -> str:
@@ -229,7 +241,22 @@ def log_audit_event(
             metadata=_sanitize(metadata or {}),
         )
     except Exception as exc:
-        logger.debug("AuditLog write skipped: %s", exc)
+        logger.error("AuditLog write failed (retrying minimal): %s", exc)
+        try:
+            from CRM.models import AuditLog
+            AuditLog.objects.create(
+                action=(action or "unknown")[:120],
+                category=(category or "api")[:50],
+                method=(method or "")[:10],
+                path=(path or "")[:500],
+                status_code=status_code,
+                ip_address=None,
+                device=(device or "Unknown")[:120],
+                actor_email=(actor_email or "")[:255],
+                metadata={"audit_fallback_error": str(exc)[:300]},
+            )
+        except Exception as exc2:
+            logger.error("AuditLog minimal fallback also failed: %s", exc2)
 
 
 class AuditLogMiddleware:
@@ -264,63 +291,74 @@ class AuditLogMiddleware:
             except Exception:
                 body_dict = {}
 
-        response = self.get_response(request)
+        unhandled_exc = None
+        response = None
+        try:
+            response = self.get_response(request)
+        except Exception as exc:
+            unhandled_exc = exc
+            raise
+        finally:
+            status_code = 500 if unhandled_exc is not None else (getattr(response, "status_code", 0) or 0)
 
-        # Log ALL /api/ requests (200, 400, 403, 404, 500, etc.) to file logger
-        if is_api:
-            try:
-                duration_ms = int((time.monotonic() - start_time) * 1000)
-                status_code = getattr(response, "status_code", 0) or 0
-                user = getattr(request, "user", None)
-                user_email = (
-                    getattr(user, "email", "")
-                    if (user and getattr(user, "is_authenticated", False))
-                    else "anonymous"
-                )
-                ip = _get_client_ip(request) or "-"
-                device = _parse_device(request.META.get("HTTP_USER_AGENT", ""))
-                log_msg = (
-                    f"[API] {method} {path} -> {status_code} ({duration_ms}ms) "
-                    f"ip={ip} user={user_email} device={device}"
-                )
-                if status_code >= 500:
-                    api_logger.error(log_msg)
-                elif status_code >= 400:
-                    api_logger.warning(log_msg)
-                else:
-                    api_logger.info(log_msg)
-            except Exception as exc:
-                logger.debug("API file log error: %s", exc)
+            # Log ALL /api/ and /webhook requests (200, 400, 403, 404, 500, etc.) to file logger
+            if is_api:
+                try:
+                    duration_ms = int((time.monotonic() - start_time) * 1000)
+                    user = getattr(request, "user", None)
+                    user_email = (
+                        getattr(user, "email", "")
+                        if (user and getattr(user, "is_authenticated", False))
+                        else "anonymous"
+                    )
+                    ip = _get_client_ip(request) or "-"
+                    device = _parse_device(request.META.get("HTTP_USER_AGENT", ""))
+                    log_msg = (
+                        f"[API] {method} {path} -> {status_code} ({duration_ms}ms) "
+                        f"ip={ip} user={user_email} device={device}"
+                    )
+                    if status_code >= 500:
+                        api_logger.error(log_msg)
+                    elif status_code >= 400:
+                        api_logger.warning(log_msg)
+                    else:
+                        api_logger.info(log_msg)
+                except Exception as exc:
+                    logger.error("API file log error: %s", exc)
 
-        if should_log:
-            try:
-                client, tech_provider = _resolve_client_and_provider(request, body_dict)
-                category, action = _classify_request(path, method)
-                user = getattr(request, "user", None)
-                actor_email = ""
-                if user and getattr(user, "is_authenticated", False):
-                    actor_email = getattr(user, "email", "") or ""
-                elif isinstance(body_dict.get("email"), str):
-                    actor_email = body_dict.get("email", "")
+            if should_log:
+                try:
+                    client, tech_provider = _resolve_client_and_provider(request, body_dict)
+                    category, action = _classify_request(path, method)
+                    user = getattr(request, "user", None)
+                    actor_email = ""
+                    if user and getattr(user, "is_authenticated", False):
+                        actor_email = getattr(user, "email", "") or ""
+                    elif isinstance(body_dict.get("email"), str):
+                        actor_email = body_dict.get("email", "")
 
-                log_audit_event(
-                    action=action,
-                    category=category,
-                    client=client,
-                    tech_provider=tech_provider,
-                    actor=user,
-                    actor_email=actor_email,
-                    method=method,
-                    path=path,
-                    status_code=getattr(response, "status_code", None),
-                    ip_address=_get_client_ip(request),
-                    user_agent=request.META.get("HTTP_USER_AGENT", ""),
-                    metadata={
+                    meta_data = {
                         "query": dict(request.GET.items()),
                         "payload": body_dict,
-                    },
-                )
-            except Exception as exc:
-                logger.debug("AuditLogMiddleware error: %s", exc)
+                    }
+                    if unhandled_exc is not None:
+                        meta_data["exception"] = str(unhandled_exc)[:500]
+
+                    log_audit_event(
+                        action=action,
+                        category=category,
+                        client=client,
+                        tech_provider=tech_provider,
+                        actor=user,
+                        actor_email=actor_email,
+                        method=method,
+                        path=path,
+                        status_code=status_code,
+                        ip_address=_get_client_ip(request),
+                        user_agent=request.META.get("HTTP_USER_AGENT", ""),
+                        metadata=meta_data,
+                    )
+                except Exception as exc:
+                    logger.error("AuditLogMiddleware error: %s", exc)
 
         return response
