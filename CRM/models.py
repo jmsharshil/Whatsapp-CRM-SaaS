@@ -360,9 +360,11 @@ class CampaignRecipient(models.Model):
     """
 
     STATUS_CHOICES = [
-        ("pending", "Pending"),
-        ("sent",    "Sent"),
-        ("failed",  "Failed"),
+        ("pending",   "Pending"),
+        ("sent",      "Sent"),
+        ("delivered", "Delivered"),
+        ("read",      "Read"),
+        ("failed",    "Failed"),
     ]
 
     campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="recipients")
@@ -670,3 +672,64 @@ class NavratriRegistration(models.Model):
 
     def __str__(self):
         return f"{self.name} - {self.phone_number}"
+
+
+class AuditLog(models.Model):
+    """
+    Client-wise audit trail for Tech Provider visibility across all CRM & API actions.
+    """
+    CATEGORY_CHOICES = [
+        ("auth", "Auth"),
+        ("client", "Client"),
+        ("waba", "WABA"),
+        ("template", "Template"),
+        ("campaign", "Campaign"),
+        ("message", "Message"),
+        ("webhook", "Webhook"),
+        ("api", "API"),
+    ]
+
+    tech_provider = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="audit_logs",
+    )
+    client = models.ForeignKey(
+        ClientAccount,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="audit_logs",
+        db_index=True,
+    )
+    actor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="audit_logs",
+    )
+    actor_email = models.CharField(max_length=255, blank=True, default="")
+    action = models.CharField(max_length=120, db_index=True)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default="api", db_index=True)
+    method = models.CharField(max_length=10, blank=True, default="")
+    path = models.CharField(max_length=500, blank=True, default="")
+    status_code = models.IntegerField(null=True, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    device = models.CharField(max_length=120, blank=True, default="")
+    user_agent = models.CharField(max_length=500, blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["tech_provider", "client", "-created_at"]),
+            models.Index(fields=["category", "-created_at"]),
+        ]
+
+    def __str__(self):
+        client_label = self.client.name if self.client else "Global/TechProvider"
+        return f"[{self.category}] {self.action} ({client_label}) @ {self.created_at}"

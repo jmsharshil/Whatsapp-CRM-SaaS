@@ -55,6 +55,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'CRM.audit_utils.AuditLogMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'corsheaders.middleware.CorsMiddleware',
@@ -94,16 +95,28 @@ if not DEBUG:
         },
         'handlers': {
             'file': {
-                'level': 'ERROR',
-                'class': 'logging.FileHandler',
+                'level': 'INFO',
+                'class': 'logging.handlers.RotatingFileHandler',
                 'filename': '/home/site/wwwroot/django_errors.log',
+                'maxBytes': 10 * 1024 * 1024,  # 10 MB per file
+                'backupCount': 5,
                 'formatter': 'verbose',
             },
         },
         'loggers': {
             'django': {
                 'handlers': ['file'],
-                'level': 'ERROR',
+                'level': 'INFO',
+                'propagate': False,
+            },
+            'django.request': {
+                'handlers': ['file'],
+                'level': 'INFO',
+                'propagate': False,
+            },
+            'crm.api': {
+                'handlers': ['file'],
+                'level': 'INFO',
                 'propagate': False,
             },
         },

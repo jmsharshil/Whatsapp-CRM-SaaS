@@ -13,6 +13,7 @@ from CRM.globestar_views import GlobestarDataAPIView
 from CRM.navratri_views import NavratriRegistrationAPIView
 from CRM.jms_campaign_views import JMSCampaignUploadView, JMSCampaignHistoryView, JMSCampaignListView, jms_campaign_ui_view, JMSCSVUploadView, JMSCSVListView
 from CRM.icemake_views import IceMakeDataAPIView
+from CRM.icemake_df_views import IceMakeDFDataAPIView
 from CRM.ai4trades_views import Ai4TradesKBUploadAPIView, Ai4TradesMessagesAPIView, Ai4TradesSendTemplateAPIView
 
 urlpatterns = [
@@ -84,6 +85,8 @@ path("api/templates/analytics/",     MetaTemplateAnalyticsView.as_view(), name="
 
     path("api/techprovider/clients/",          TechProviderClientListView.as_view()),
     path("api/techprovider/clients/<int:pk>/", TechProviderClientDetailView.as_view()),
+    path("api/techprovider/audit-logs/",       TechProviderAuditLogListView.as_view(), name="techprovider-audit-logs"),
+    path("api/techprovider/clients/<int:pk>/audit-logs/", TechProviderAuditLogListView.as_view(), name="techprovider-client-audit-logs"),
     
     path("api/meta-registration/", ClientMetaRegistrationView.as_view()),
     path("api/techprovider/clients/<int:pk>/meta-registration/", TechProviderMetaRegistrationView.as_view()),
@@ -96,6 +99,7 @@ path("api/templates/analytics/",     MetaTemplateAnalyticsView.as_view(), name="
 
     # ── Ice Make ──────────────────────────────────────────────────────────────
     path("api/icemake/data/", IceMakeDataAPIView.as_view(), name="icemake-data"),
+    path("api/icemake-df/data/", IceMakeDFDataAPIView.as_view(), name="icemake-df-data"),
     
     # ── Avantika Bot ──────────────────────────────────────────────────────────
     path("avantika-template/", avantika_template_view, name="avantika-template-view"),

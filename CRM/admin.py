@@ -60,4 +60,25 @@ class AvantikaCampaignHistoryAdmin(admin.ModelAdmin):
     search_fields = ['name', 'phone', 'campaign_run_id']
     list_filter = ['status', 'template']
 
-admin.site.register(AvantikaCampaignHistory, AvantikaCampaignHistoryAdmin)
+admin.site.register(AvantikaCampaignHistory, AvantikaCampaignHistoryAdmin)
+
+
+class AuditLogAdmin(admin.ModelAdmin):
+    list_display = ['created_at', 'client_display', 'category', 'action', 'method', 'status_code', 'actor_email', 'ip_address', 'device', 'path']
+    list_filter = ['category', 'method', 'status_code', 'client', 'tech_provider', 'created_at']
+    search_fields = ['actor_email', 'action', 'path', 'client__name', 'tech_provider__name', 'ip_address', 'device', 'status_code']
+    readonly_fields = [
+        'tech_provider', 'client', 'actor', 'actor_email', 'action', 'category',
+        'method', 'path', 'status_code', 'ip_address', 'device', 'user_agent', 'metadata', 'created_at',
+    ]
+    ordering = ['-created_at']
+
+    @admin.display(description='Client / Provider', ordering='client__name')
+    def client_display(self, obj):
+        if obj.client:
+            return obj.client.name
+        if obj.tech_provider:
+            return f"TechProvider ({obj.tech_provider.name})"
+        return "System / Anonymous"
+
+admin.site.register(AuditLog, AuditLogAdmin)

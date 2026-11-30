@@ -2482,6 +2482,161 @@ from django.contrib import messages
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
 
+class TechProviderAuditLogListView(APIView):
+    """
+    GET /api/techprovider/audit-logs/
+    GET /api/techprovider/clients/<pk>/audit-logs/
+
+    Returns client-wise audit logs for the authenticated Tech Provider.
+    Query params:
+      - client_id: filter by specific ClientAccount id (or 'unassigned' for logs without a client)
+      - category:  auth | client | waba | template | campaign | message | webhook | api
+      - action:    substring match on action
+      - search:    search across actor_email, path, action, client name
+      - date_from: YYYY-MM-DD
+      - date_to:   YYYY-MM-DD
+      - group_by:  'client' to return logs grouped client-wise
+      - page / page_size (default 50, max 200)
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk=None):
+        org = _get_tech_org(request.user)
+        if not org:
+            return Response({"error": "Tech provider access required"}, status=403)
+
+        from CRM.models import AuditLog
+        from django.db.models import Count, Q
+
+        qs = (
+            AuditLog.objects
+            .select_related("client", "actor")
+            .filter(Q(tech_provider=org) | Q(client__tech_provider=org))
+            .distinct()
+        )
+
+        # Client filter (path pk takes priority over query param)
+        client_id = pk if pk is not None else request.query_params.get("client_id")
+        if client_id is not None and str(client_id).lower() not in ("", "all"):
+            if str(client_id).lower() == "unassigned":
+                qs = qs.filter(client__isnull=True)
+            elif str(client_id).isdigit():
+                qs = qs.filter(client_id=int(client_id))
+
+        category = (request.query_params.get("category") or "").strip()
+        if category:
+            qs = qs.filter(category=category)
+
+        action = (request.query_params.get("action") or "").strip()
+        if action:
+            qs = qs.filter(action__icontains=action)
+
+        status_code_param = (request.query_params.get("status_code") or "").strip()
+        if status_code_param.isdigit():
+            qs = qs.filter(status_code=int(status_code_param))
+
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            search_q = (
+                Q(actor_email__icontains=search)
+                | Q(path__icontains=search)
+                | Q(action__icontains=search)
+                | Q(client__name__icontains=search)
+                | Q(ip_address__icontains=search)
+                | Q(device__icontains=search)
+            )
+            if search.isdigit():
+                search_q |= Q(status_code=int(search))
+            qs = qs.filter(search_q)
+
+        date_from = (request.query_params.get("date_from") or "").strip()
+        if date_from:
+            qs = qs.filter(created_at__date__gte=date_from)
+
+        date_to = (request.query_params.get("date_to") or "").strip()
+        if date_to:
+            qs = qs.filter(created_at__date__lte=date_to)
+
+        # Client-wise summary counts for sidebar/filter dropdown
+        client_summary_rows = (
+            qs.values("client_id", "client__name", "client__phone_number_id")
+            .annotate(log_count=Count("id"))
+            .order_by("-log_count")
+        )
+        clients_summary = [
+            {
+                "client_id": row["client_id"],
+                "client_name": row["client__name"] or "TechProvider / Unassigned",
+                "phone_number_id": row["client__phone_number_id"],
+                "log_count": row["log_count"],
+            }
+            for row in client_summary_rows
+        ]
+
+        total_count = qs.count()
+        try:
+            page = max(1, int(request.query_params.get("page", 1)))
+        except ValueError:
+            page = 1
+        try:
+            page_size = min(200, max(1, int(request.query_params.get("page_size", 50))))
+        except ValueError:
+            page_size = 50
+
+        offset = (page - 1) * page_size
+        logs = qs[offset : offset + page_size]
+
+        def _serialize(log):
+            return {
+                "id": log.id,
+                "client_id": log.client_id,
+                "client_name": log.client.name if log.client else "TechProvider / Unassigned",
+                "client_phone_number_id": log.client.phone_number_id if log.client else None,
+                "actor_id": log.actor_id,
+                "actor_email": log.actor_email,
+                "action": log.action,
+                "category": log.category,
+                "method": log.method,
+                "path": log.path,
+                "status_code": log.status_code,
+                "ip_address": log.ip_address,
+                "device": log.device,
+                "user_agent": log.user_agent,
+                "metadata": log.metadata,
+                "created_at": log.created_at.isoformat() if log.created_at else None,
+            }
+
+        serialized = [_serialize(log) for log in logs]
+
+        if (request.query_params.get("group_by") or "").strip().lower() == "client":
+            grouped = {}
+            for item in serialized:
+                key = str(item["client_id"]) if item["client_id"] is not None else "unassigned"
+                if key not in grouped:
+                    grouped[key] = {
+                        "client_id": item["client_id"],
+                        "client_name": item["client_name"],
+                        "client_phone_number_id": item["client_phone_number_id"],
+                        "logs": [],
+                    }
+                grouped[key]["logs"].append(item)
+            return Response({
+                "count": total_count,
+                "page": page,
+                "page_size": page_size,
+                "clients_summary": clients_summary,
+                "grouped_by_client": list(grouped.values()),
+            })
+
+        return Response({
+            "count": total_count,
+            "page": page,
+            "page_size": page_size,
+            "clients_summary": clients_summary,
+            "results": serialized,
+        })
+
+
 def _authenticate_client(request):
     auth_header = request.headers.get("Authorization", "")
     phone_number_id = None

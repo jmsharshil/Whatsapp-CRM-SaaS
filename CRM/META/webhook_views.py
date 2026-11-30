@@ -99,6 +99,8 @@ from CRM.acva_views import handle_acva_message
 from CRM.acva_utils import ACVA_PHONE_NUMBER_ID
 from CRM.icemake_views import handle_icemake_message
 from CRM.icemake_utils import ICEMAKE_PHONE_NUMBER_ID
+from CRM.icemake_df_views import handle_icemake_df_message
+from CRM.icemake_df_utils import ICEMAKE_DF_PHONE_NUMBER_ID
 from CRM.vtech_views import handle_vtech_message
 from CRM.vtech_utils import vtech_PHONE_NUMBER_ID
 from CRM.gam21_views import handle_gam21_message
@@ -827,6 +829,7 @@ class WhatsAppWebhookView(APIView):
                         jaivik_phone_id = "1232951769906831"
                         acva_phone_id = ACVA_PHONE_NUMBER_ID
                         icemake_phone_id = ICEMAKE_PHONE_NUMBER_ID
+                        icemake_df_phone_id = ICEMAKE_DF_PHONE_NUMBER_ID
                         vtech_phone_id = vtech_PHONE_NUMBER_ID
                         gam21_phone_id = GAM21_PHONE_NUMBER_ID
                         ai4trades_phone_id = AI4TRADES_PHONE_NUMBER_ID
@@ -887,6 +890,9 @@ class WhatsAppWebhookView(APIView):
                         elif icemake_phone_id and phone_number_id == icemake_phone_id:
                             logger.info("[Webhook] Routing message to IceMake Bot")
                             handle_icemake_message(msg, contacts[0] if contacts else {})
+                        elif icemake_df_phone_id and phone_number_id == icemake_df_phone_id:
+                            logger.info("[Webhook] Routing message to IceMake-DF Bot")
+                            handle_icemake_df_message(msg, contacts[0] if contacts else {})
                         elif ai4trades_phone_id and phone_number_id == ai4trades_phone_id:
                             logger.info("[Webhook] Routing message to Ai4Trades Bot")
                             handle_ai4trades_message(msg, contacts[0] if contacts else {})
@@ -929,27 +935,65 @@ class WhatsAppWebhookView(APIView):
                         elif phone_number_id == "1168578376348442":
                             logger.info(f"[Webhook] Saving message for disabled bot number {phone_number_id}")
 
-                            
-                            # ── Forward webhook to Insights Institute URL ─────────────────
+                            # ── Forward webhook to Insights Institute URL (secured) ────────
                             try:
+                                import hashlib
+                                import hmac
+                                import time
                                 import threading
                                 import requests
-                    
-                                def forward_payload_to_insights(data, sig):
+
+                                insights_url = os.getenv(
+                                    "INSIGHTS_WEBHOOK_URL",
+                                    "https://insightsinstitute-fcdqe4gjcfe5c6gn.centralindia-01.azurewebsites.net/api/v1/whatsapp/webhook/",
+                                ).strip()
+                                insights_secret = os.getenv("INSIGHTS_WEBHOOK_SECRET", "").strip()
+                                raw_body = request.body or b""
+                                sig = request.META.get("HTTP_X_HUB_SIGNATURE_256", "")
+
+                                def forward_payload_to_insights(body_bytes, meta_sig, target_url, forward_secret):
                                     try:
-                                        headers = {"Content-Type": "application/json"}
-                                        if sig:
-                                            headers["X-Hub-Signature-256"] = sig
-                                        res = requests.post("https://insightsinstitute-fcdqe4gjcfe5c6gn.centralindia-01.azurewebsites.net/api/v1/whatsapp/webhook/", json=data, headers=headers, timeout=5)
+                                        if not target_url.startswith("https://"):
+                                            logger.error("[Webhook] Refusing to forward to non-HTTPS URL")
+                                            return
+
+                                        headers = {
+                                            "Content-Type": "application/json",
+                                            "X-Forwarded-By": "JMS-CRM-Webhook",
+                                        }
+                                        if meta_sig:
+                                            headers["X-Hub-Signature-256"] = meta_sig
+
+                                        if forward_secret:
+                                            ts = str(int(time.time()))
+                                            signed_payload = f"{ts}.".encode("utf-8") + body_bytes
+                                            fwd_sig = hmac.new(
+                                                forward_secret.encode("utf-8"),
+                                                signed_payload,
+                                                hashlib.sha256,
+                                            ).hexdigest()
+                                            headers["X-Forwarded-Timestamp"] = ts
+                                            headers["X-Forwarded-Signature-256"] = f"sha256={fwd_sig}"
+
+                                        res = requests.post(
+                                            target_url,
+                                            data=body_bytes,
+                                            headers=headers,
+                                            timeout=(3, 5),
+                                            verify=True,
+                                            allow_redirects=False,
+                                        )
                                         logger.info(f"[Webhook] Forwarded to insights institute. Status: {res.status_code}")
                                     except Exception as e:
                                         logger.error(f"[Webhook] Forwarding error to insights institute: {e}")
-                    
-                                sig = request.META.get("HTTP_X_HUB_SIGNATURE_256", "")
-                                threading.Thread(target=forward_payload_to_insights, args=(payload, sig), daemon=True).start()
+
+                                threading.Thread(
+                                    target=forward_payload_to_insights,
+                                    args=(raw_body, sig, insights_url, insights_secret),
+                                    daemon=True,
+                                ).start()
                             except Exception as e:
                                 logger.error(f"[Webhook] Failed to start forwarding thread for insights institute: {e}")
-                            
 
                             raw_phone = _normalize_e164_phone(msg.get("from", ""))
                                 
@@ -961,10 +1005,13 @@ class WhatsAppWebhookView(APIView):
                             if msg_type in ["image", "video", "audio", "document", "sticker"]:
                                 media_id = msg.get(msg_type, {}).get("id")
                                 if media_id:
+                                    # Strictly use this client's own access_token (never global token)
                                     token = client_acc.access_token if (client_acc and client_acc.access_token) else None
                                     if not token:
-                                        w_acc = WABAAccount.objects.filter(phone_number_id=phone_number_id).first()
-                                        token = w_acc.access_token if (w_acc and w_acc.access_token) else None
+                                        logger.warning(
+                                            "[INSIGHT] Missing ClientAccount.access_token for phone_number_id=%s; skipping media download",
+                                            phone_number_id,
+                                        )
                                     
                                     dl_url = download_insight_media_from_whatsapp(media_id, token) if token else ""
                                     if dl_url:
