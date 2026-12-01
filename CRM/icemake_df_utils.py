@@ -7,67 +7,85 @@ from django.conf import settings
 from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
 
+ENGINEER_STATE_GROUPS = [
+    {
+        "name": "AKASH BHATT",
+        "phone": "917874566064",  # Prod: 919998845939
+        "email": "service14@icemakeindia.com",
+        "states": ["gujarat", "dadra and nagar haveli and daman and diu"],
+    },
+    {
+        "name": "BULBUL HUSSAIN",
+        "phone": "917874566064",  # Prod: 919898600886
+        "email": "service24@icemakeindia.com",
+        "states": [
+            "arunachal pradesh", "assam", "manipur", "meghalaya", "mizoram",
+            "nagaland", "sikkim", "tripura", "west bengal", "kolkata",
+        ],
+    },
+    {
+        "name": "BULBUL HUSSAIN",
+        "phone": "917874566064",  # Prod: 919998701210
+        "email": "service24@icemakeindia.com",
+        "states": ["bihar", "jharkhand", "odisha"],
+    },
+    {
+        "name": "DEEPAK KUMAR",
+        "phone": "918733004773",  # Prod: 919998832334
+        "email": "deepak.kumar@icemakeindia.com",
+        "states": [
+            "delhi ncr", "haryana", "himachal pradesh",
+            "jammu & kashmir", "punjab", "uttar pradesh", "uttarakhand",
+        ],
+    },
+    {
+        "name": "DEVARAJA.N",
+        "phone": "919104142402",  # Prod: 919512010609
+        "email": "devraja@icemakeindia.com",
+        "states": ["andhra pradesh", "karnataka", "telangana"],
+    },
+    {
+        "name": "GEO MATHEW",
+        "phone": "919104142402",  # Prod: 919998857497
+        "email": "geo.mathew@icemakeindia.com",
+        "states": ["kerala"],
+    },
+    {
+        "name": "NARENDRAN",
+        "phone": "919104142402",  # Prod: 919998082489
+        "email": "service32@icemakeindia.com",
+        "states": ["tamil nadu"],
+    },
+    {
+        "name": "SMITESH SUDHAKAR KULKARNI",
+        "phone": "919913381306",  # Prod: 919898600562
+        "email": "service23@icemakeindia.com",
+        "states": ["chhattisgarh", "maharashtra"],
+    },
+    {
+        "name": "SANJAY SUBHASH WALEKAR",
+        "phone": "919913381306",  # Prod: 919998700914
+        "email": "service22@icemakeindia.com",
+        "states": ["goa"],
+    },
+    {
+        "name": "GOVIND SHARMA",
+        "phone": "918733004773",  # Prod: 919998701159
+        "email": "service25@icemakeindia.com",
+        "states": ["rajasthan"],
+    },
+    {
+        "name": "NITISH OJHA",
+        "phone": "918733004773",  # Prod: 919998700627
+        "email": "nitish.ojha@icemakeindia.com",
+        "states": ["madhya pradesh"],
+    },
+]
+
 STATE_ENGINEER_MAPPING = {
-    # North
-    "delhi": {"name": "Mr Manjit", "phone": "919998857391"},
-    "delhi ncr": {"name": "Mr Manjit", "phone": "919998857391"},
-    "haryana": {"name": "Mr Manjit", "phone": "919998857391"},
-    "uttar pradesh": {"name": "Mr Manjit", "phone": "919998857391"},
-    "up": {"name": "Mr Manjit", "phone": "919998857391"},
-    "uttarakhand": {"name": "Mr Manjit", "phone": "919998857391"},
-    "hp": {"name": "Mr Manjit", "phone": "919998857391"},
-    "himachal": {"name": "Mr Manjit", "phone": "919998857391"},
-    "himachal pradesh": {"name": "Mr Manjit", "phone": "919998857391"},
-    "punjab": {"name": "Mr Manjit", "phone": "919998857391"},
-    "j & k": {"name": "Mr Manjit", "phone": "919998857391"},
-    "jammu": {"name": "Mr Manjit", "phone": "919998857391"},
-    "kashmir": {"name": "Mr Manjit", "phone": "919998857391"},
-    "jammu & kashmir": {"name": "Mr Manjit", "phone": "919998857391"},
-    "jammu and kashmir": {"name": "Mr Manjit", "phone": "919998857391"},
-    "chandigarh": {"name": "Mr Manjit", "phone": "919998857391"},
-
-    # East
-    "kolkatta": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "kolkata": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "assam": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "bihar": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "chattisgarh": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "chhattisgarh": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "orissa": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "odisha": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "jharkhand": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "west bengal": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "arunachal pradesh": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "manipur": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "meghalaya": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "mizoram": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "nagaland": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "sikkim": {"name": "Mr Mahesh", "phone": "919512037115"},
-    "tripura": {"name": "Mr Mahesh", "phone": "919512037115"},
-
-    # West
-    "maharashtra": {"name": "Mr Ashok", "phone": "919998701129"},
-    "maharastra": {"name": "Mr Ashok", "phone": "919998701129"},
-    "mh": {"name": "Mr Ashok", "phone": "919998701129"},
-    "rajasthan": {"name": "Mr Ashok", "phone": "919998701129"},
-    "madyapradesh": {"name": "Mr Ashok", "phone": "919998701129"},
-    "madhya pradesh": {"name": "Mr Ashok", "phone": "919998701129"},
-    "mp": {"name": "Mr Ashok", "phone": "919998701129"},
-    "goa": {"name": "Mr Ashok", "phone": "919998701129"},
-
-    # South
-    "kerala": {"name": "Ms Vaidehi", "phone": "919512015593"},
-    "tamil nadu": {"name": "Ms Vaidehi", "phone": "919512015593"},
-    "tn": {"name": "Ms Vaidehi", "phone": "919512015593"},
-    "telangana": {"name": "Ms Vaidehi", "phone": "919512015593"},
-    "telungana": {"name": "Ms Vaidehi", "phone": "919512015593"},
-    "karnataka": {"name": "Ms Vaidehi", "phone": "919512015593"},
-    "andhra pradesh": {"name": "Ms Vaidehi", "phone": "919512015593"},
-    "ap": {"name": "Ms Vaidehi", "phone": "919512015593"},
-
-    # Gujarat
-    "gujarat": {"name": "Mr Rutvik", "phone": "919727721447"},
-    "gj": {"name": "Mr Rutvik", "phone": "919727721447"},
+    state: {"name": eng["name"], "phone": eng["phone"], "email": eng["email"]}
+    for eng in ENGINEER_STATE_GROUPS
+    for state in eng["states"]
 }
 
 logger = logging.getLogger(__name__)
@@ -307,7 +325,7 @@ def tpl_icemake_df_ask_issue(to: str):
     return _meta_post_icemake_df(_icemake_df_template_payload(to, "ice_support_ask_issue"))
 
 
-def tpl_icemake_df_customer(to: str, customer_name: str, ticket_no: str, state: str, contact_number: str):
+def tpl_icemake_df_customer(to: str, customer_name: str, ticket_no: str, state: str, contact_number: str, model_number: str):
     components = [
         {
             "type": "body",
@@ -317,13 +335,14 @@ def tpl_icemake_df_customer(to: str, customer_name: str, ticket_no: str, state: 
                 {"type": "text", "text": customer_name or "Customer"},
                 {"type": "text", "text": state or "-"},
                 {"type": "text", "text": contact_number or "-"},
+                {"type": "text", "text": model_number or "-"},
             ]
         }
     ]
     return _meta_post_icemake_df(_icemake_df_template_payload(to, "icemake_customers", components))
 
 
-def tpl_icemake_df_serviceengineer(to: str, ticket: str, customer_name: str, customer_mobile: str, city_state: str, issue_type: str, description: str, assigned_engineer: str):
+def tpl_icemake_df_serviceengineer(to: str, ticket: str, customer_name: str, customer_mobile: str, city_state: str, issue_type: str, model_number: str, description: str, assigned_engineer: str):
     components = [
         {
             "type": "body",
@@ -333,6 +352,7 @@ def tpl_icemake_df_serviceengineer(to: str, ticket: str, customer_name: str, cus
                 {"type": "text", "text": customer_mobile},
                 {"type": "text", "text": city_state},
                 {"type": "text", "text": issue_type},
+                {"type": "text", "text": model_number or "-"},
                 {"type": "text", "text": description},
                 {"type": "text", "text": assigned_engineer},
             ]

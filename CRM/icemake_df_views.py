@@ -363,7 +363,7 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
         # Find engineer (with fuzzy match to handle spelling mistakes)
         user_state = td.get("state", "").lower().strip()
 
-        # Default engineer -> Gujarat (Mr Rutvik) as fallback
+        # Default engineer -> Gujarat (AKASH BHATT) as fallback
         engineer_info = STATE_ENGINEER_MAPPING.get("gujarat")
 
         if user_state:
@@ -385,6 +385,7 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
         cust_name = (td.get("name", "Customer") or "Customer").replace('\n', ' ')
         cust_state = (td.get("state", "-") or "-").replace('\n', ' ')
         cust_phone = (td.get("mobile", number) or number).replace('\n', ' ')
+        model_number = (td.get("model_number", "-") or "-").replace('\n', ' ').strip()
 
         tpl_icemake_df_customer(
             to=number,
@@ -392,6 +393,7 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
             ticket_no=ticket_no or "-",
             state=cust_state,
             contact_number=cust_phone,
+            model_number=model_number,
         )
 
         registered_mobile = td.get("mobile", "").strip()
@@ -414,6 +416,7 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
                         ticket_no=ticket_no or "-",
                         state=cust_state,
                         contact_number=cust_phone,
+                        model_number=model_number,
                     )
                 except Exception as e:
                     logger.warning("[IceMake-DF] Failed to send ticket template to alt registered mobile: %s", e)
@@ -421,9 +424,7 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
         # Notify engineer
         city_state = f"{td.get('city', '')} / {td.get('state', '')}".strip(" /")
         issue_type = td.get("complaint_type", "General Issue")
-        model_number = (td.get("model_number", "") or "").replace('\n', ' ').strip()
         issue_desc = (td.get("issue_desc", "No description provided") or "No description provided").replace('\n', ' ')
-        engineer_desc = f"Model: {model_number} | {issue_desc}" if model_number else issue_desc
 
         tpl_icemake_df_serviceengineer(
             to=engineer_info["phone"],
@@ -432,7 +433,8 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
             customer_mobile=(td.get("mobile", number) or number).replace('\n', ' '),
             city_state=(city_state or "-").replace('\n', ' '),
             issue_type=(issue_type or "-").replace('\n', ' '),
-            description=engineer_desc,
+            model_number=model_number,
+            description=issue_desc,
             assigned_engineer=(engineer_info["name"] or "Support Team").replace('\n', ' ')
         )
 
@@ -776,7 +778,13 @@ class IceMakeDFDataAPIView(APIView):
 
                             addr_match = re.search(r'🏠\s*Address:\s*([^\n]+)', c_str)
                             p_match = re.search(r'(?:⚙️\s*Product (?:Name|Issue)|Issue Type):\s*([^\n]+)', c_str)
+                            m_match = re.search(r'(?:🔢\s*)?Model Number:\s*([^\n]+)', c_str)
                             d_match = re.search(r'(?:📝\s*Description|Issue Description):\s*([^\n]+)', c_str)
+
+                            if m_match:
+                                m_val = m_match.group(1).strip()
+                                if not m_val.startswith("{{"):
+                                    latest_ticket_data["model_number"] = m_val
 
                             product_category = addr_match.group(1).strip() if addr_match else ""
                             product_issue = p_match.group(1).strip() if p_match else ""
@@ -877,6 +885,12 @@ class IceMakeDFDataAPIView(APIView):
                             iss_match = re.search(r'(?:⚙️\s*Product (?:Name|Issue)|Issue Type):\s*([^\n]+)', content_str)
                             if iss_match:
                                 tickets_detail_map[tid]["complaint_type"] = iss_match.group(1).strip()
+
+                            mod_match = re.search(r'(?:🔢\s*)?Model Number:\s*([^\n]+)', content_str)
+                            if mod_match:
+                                mod_val = mod_match.group(1).strip()
+                                if not mod_val.startswith("{{"):
+                                    tickets_detail_map[tid]["model_number"] = mod_val
 
                             desc_match = re.search(r'(?:📝\s*Description|Issue Description):\s*([^\n]+)', content_str)
                             if desc_match:
@@ -988,8 +1002,8 @@ class IceMakeDFDataAPIView(APIView):
                                 if not item.get("engineer_phone"):
                                     item["engineer_phone"] = STATE_ENGINEER_MAPPING[st_key].get("phone", "")
                             elif "gujarat" in st_key or "gj" in st_key:
-                                item["assigned_engineer"] = "Mr Rutvik"
-                                item["engineer_phone"] = "919727721447"
+                                item["assigned_engineer"] = "AKASH BHATT"
+                                item["engineer_phone"] = "919998845939"
 
                         conversations_data.append(build_conv_item(
                             item_id=f"{conv.id}_{t_tid}",
