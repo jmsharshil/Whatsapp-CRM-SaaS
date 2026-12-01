@@ -1,11 +1,39 @@
 import logging
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.authentication import JWTAuthentication
 from django.contrib.auth import get_user_model
 from CRM.models import ClientAccount, ClientMember, WABAAccount
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
+
+
+class TwoFactorJWTAuthentication(JWTAuthentication):
+    """
+    Custom JWT authentication that enforces:
+    1. Token must have `two_fa_verified == True` (immediately logs out all legacy/pre-2FA sessions).
+    2. Token's `token_version` must match `user.token_version` (immediately invalidates older sessions
+       whenever a user re-authenticates via OTP or logs out).
+    """
+
+    def get_user(self, validated_token):
+        user = super().get_user(validated_token)
+
+        if not validated_token.get("two_fa_verified"):
+            raise AuthenticationFailed(
+                "Two-factor verification required. Please log in again.",
+                code="two_fa_required",
+            )
+
+        token_version = validated_token.get("token_version")
+        if token_version is None or token_version != user.token_version:
+            raise AuthenticationFailed(
+                "Session expired or logged out. Please log in again.",
+                code="session_invalidated",
+            )
+
+        return user
 
 
 class PhoneNumberIdAuthentication(BaseAuthentication):

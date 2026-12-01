@@ -1,5 +1,6 @@
 import os
 import random
+import secrets
 import datetime
 from datetime import timedelta
 from django.utils import timezone
@@ -180,10 +181,70 @@ class SignUpView(APIView):
 
         return Response({"message": "Account created successfully"}, status=201)
 # ─────────────────────────────────────────────────────────────────────────────
-# Auth
+# Auth (2-Step Email OTP Verification)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _send_login_otp_email(user):
+    """Invalidate any previous unused OTPs, generate a new 6-digit OTP, and email it."""
+    LoginOTP.objects.filter(user=user, is_used=False).update(is_used=True)
+
+    code = f"{secrets.randbelow(900000) + 100000}"
+    formatted_code = " ".join(list(code))
+    otp_obj = LoginOTP.objects.create(
+        user=user,
+        code=code,
+        expires_at=timezone.now() + timedelta(minutes=5),
+    )
+
+    current_year = datetime.datetime.now().year
+    greeting_name = user.full_name or user.email
+    html_content = f"""
+    <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fb; padding: 50px 20px; text-align: center;">
+        <div style="max-width: 500px; margin: 0 auto; background-color: #ffffff; padding: 40px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); text-align: left;">
+            <div style="text-align: center; margin-bottom: 30px;">
+                <img src="https://hrmsknowcraftstorage.blob.core.windows.net/media/JMS.png" alt="JMS Logo" style="max-width: 150px; height: auto;" />
+            </div>
+
+            <h2 style="color: #1a202c; font-size: 22px; font-weight: 700; margin-top: 0; margin-bottom: 20px;">Login Verification Code</h2>
+            <p style="color: #4a5568; font-size: 15px; margin-bottom: 15px;">Hello {greeting_name},</p>
+            <p style="color: #4a5568; font-size: 15px; margin-bottom: 30px; line-height: 1.5;">Use the 6-digit verification code below to complete your sign-in to JMS CRM.</p>
+
+            <div style="background-color: #f0f7ff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; text-align: center; margin-bottom: 30px;">
+                <span style="font-size: 30px; font-weight: 700; color: #2b6cb0; letter-spacing: 8px;">{formatted_code}</span>
+            </div>
+
+            <p style="color: #718096; font-size: 13px; margin-bottom: 15px;">This verification code will expire in <strong>5 minutes</strong>.</p>
+            <p style="color: #718096; font-size: 13px; margin-bottom: 0;">If you did not attempt to log in, please reset your PIN immediately.</p>
+        </div>
+
+        <div style="margin-top: 30px; text-align: center;">
+            <p style="color: #a0aec0; font-size: 12px; margin: 5px 0;">&copy; {current_year} JMS TechNova</p>
+            <p style="color: #a0aec0; font-size: 12px; margin: 5px 0;">Secure 2-Step Authentication System</p>
+        </div>
+    </div>
+    """
+
+    send_mail(
+        subject="Your Login Verification Code - JMS TechNova",
+        message=f"Your JMS CRM login verification code is: {code}. It is valid for 5 minutes.",
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[user.email],
+        fail_silently=False,
+        html_message=html_content,
+    )
+    return otp_obj
+
+
 class LoginView(APIView):
+    """
+    Step 1 of 2FA Login:
+    POST /api/auth/login/
+    Validates email + PIN/password and sends a 6-digit OTP to the user's email.
+    Does NOT issue JWT tokens until OTP is verified via /api/auth/verify-otp/.
+    """
+    authentication_classes = []
+    permission_classes = []
+
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -196,20 +257,143 @@ class LoginView(APIView):
         if not user:
             return Response({'error': 'Invalid email or PIN'}, status=400)
 
-        refresh = RefreshToken.for_user(user)
+        try:
+            _send_login_otp_email(user)
+        except Exception as e:
+            logger.error(f"Failed to send login OTP email to {user.email}: {e}")
+            return Response(
+                {'error': 'Failed to send verification email. Please try again.'},
+                status=500,
+            )
 
-        # Determine role + org (same logic as UserMeView)
+        return Response({
+            'requires_otp': True,
+            'email': user.email,
+            'message': 'Verification code sent to your email. Please verify to complete login.',
+        }, status=200)
+
+
+class VerifyLoginOTPView(APIView):
+    """
+    Step 2 of 2FA Login:
+    POST /api/auth/verify-otp/
+    Body: { "email": "...", "otp": "123456" }  (also accepts "code")
+    Verifies the OTP, invalidates all previous sessions (increments token_version),
+    and issues 2FA-verified JWT tokens.
+    """
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        email = request.data.get("email", "").strip().lower()
+        otp = str(request.data.get("otp") or request.data.get("code") or "").replace(" ", "").strip()
+
+        if not email or not otp:
+            return Response({"error": "Email and verification code are required"}, status=400)
+
+        user = User.objects.filter(email__iexact=email).first()
+        if not user:
+            return Response({"error": "Invalid or expired verification code"}, status=400)
+
+        otp_obj = LoginOTP.objects.filter(user=user, is_used=False).order_by("-created_at").first()
+        if not otp_obj or otp_obj.is_expired():
+            return Response({"error": "Invalid or expired verification code"}, status=400)
+
+        if otp_obj.attempts >= 5:
+            otp_obj.is_used = True
+            otp_obj.save(update_fields=["is_used"])
+            return Response({"error": "Too many failed attempts. Please log in again to get a new code."}, status=400)
+
+        if otp_obj.code != otp:
+            otp_obj.attempts += 1
+            otp_obj.save(update_fields=["attempts"])
+            return Response({"error": "Invalid or expired verification code"}, status=400)
+
+        # OTP verified: mark used and invalidate all previous sessions
+        otp_obj.is_used = True
+        otp_obj.save(update_fields=["is_used"])
+
+        user.token_version = (user.token_version or 0) + 1
+        user.save(update_fields=["token_version"])
+
+        refresh = RefreshToken.for_user(user)
+        refresh["two_fa_verified"] = True
+        refresh["token_version"] = user.token_version
+
+        access_token = refresh.access_token
+        access_token["two_fa_verified"] = True
+        access_token["token_version"] = user.token_version
+
         role, org_name, org_id, has_org, waba_connected = _resolve_user_profile(user)
 
         return Response({
             'refresh': str(refresh),
-            'access': str(refresh.access_token),
+            'access': str(access_token),
             'role': role,
             'organization': org_name,
             'org_id': org_id,
             'has_organization': has_org,
             'waba_connected': waba_connected,
-        })
+        }, status=200)
+
+
+class ResendLoginOTPView(APIView):
+    """
+    POST /api/auth/resend-otp/
+    Body: { "email": "..." }
+    Resends a fresh 6-digit login OTP if the user recently passed Step 1 login.
+    """
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        email = request.data.get("email", "").strip().lower()
+        if not email:
+            return Response({"error": "Email is required"}, status=400)
+
+        user = User.objects.filter(email__iexact=email).first()
+        if not user:
+            return Response({"error": "No pending login verification found. Please log in again."}, status=400)
+
+        recent_otp = LoginOTP.objects.filter(
+            user=user,
+            created_at__gte=timezone.now() - timedelta(minutes=15),
+        ).order_by("-created_at").first()
+
+        if not recent_otp:
+            return Response({"error": "No pending login verification found. Please log in again."}, status=400)
+
+        if timezone.now() - recent_otp.created_at < timedelta(seconds=30):
+            return Response({"error": "Please wait 30 seconds before requesting a new code."}, status=429)
+
+        try:
+            _send_login_otp_email(user)
+        except Exception as e:
+            logger.error(f"Failed to resend login OTP email to {user.email}: {e}")
+            return Response(
+                {'error': 'Failed to send verification email. Please try again.'},
+                status=500,
+            )
+
+        return Response({
+            'requires_otp': True,
+            'email': user.email,
+            'message': 'A new verification code has been sent to your email.',
+        }, status=200)
+
+
+class LogoutView(APIView):
+    """
+    POST /api/auth/logout/
+    Logs the user out from all devices by incrementing token_version.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        user.token_version = (user.token_version or 0) + 1
+        user.save(update_fields=["token_version"])
+        return Response({"message": "Logged out from all devices successfully."}, status=200)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Reset PIN
@@ -3212,12 +3396,11 @@ class MetaTemplateAnalyticsView(APIView):
     """
     Fetch Template Analytics (Sent, Delivered, Read, Replied) directly from Meta Graph API.
     """
+    permission_classes = [permissions.IsAuthenticated]
+
     def get(self, request):
         template_id = request.GET.get('template_id')
         template_name = request.GET.get('template_name')
-        
-        req_waba_id = request.GET.get('waba_id')
-        req_token = request.GET.get('access_token')
         
         org, waba, err = _get_org_and_waba(request.user)
         if err:

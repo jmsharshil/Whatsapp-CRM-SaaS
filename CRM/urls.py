@@ -45,6 +45,9 @@ urlpatterns = [
 
     # ── Auth ──────────────────────────────────────────────────────────────────
     path("api/auth/login/", LoginView.as_view()),
+    path("api/auth/verify-otp/", VerifyLoginOTPView.as_view()),
+    path("api/auth/resend-otp/", ResendLoginOTPView.as_view()),
+    path("api/auth/logout/", LogoutView.as_view()),
     path("api/auth/reset-pin/send-code/", ResetPinSendCodeView.as_view()),
     path("api/auth/reset-pin/verify-code/", ResetPinVerifyView.as_view()),
 

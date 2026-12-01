@@ -32,6 +32,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     email = models.EmailField(unique=True)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
+    token_version = models.PositiveIntegerField(default=1)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
@@ -733,3 +734,22 @@ class AuditLog(models.Model):
     def __str__(self):
         client_label = self.client.name if self.client else "Global/TechProvider"
         return f"[{self.category}] {self.action} ({client_label}) @ {self.created_at}"
+
+
+class LoginOTP(models.Model):
+    """Stores 6-digit email OTPs for 2-step login verification."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="login_otps")
+    code = models.CharField(max_length=6)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    is_used = models.BooleanField(default=False)
+    attempts = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def is_expired(self):
+        return timezone.now() > self.expires_at
+
+    def __str__(self):
+        return f"OTP for {self.user.email} (used={self.is_used})"

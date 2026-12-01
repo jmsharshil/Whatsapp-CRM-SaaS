@@ -326,7 +326,8 @@ class AuditLogMiddleware:
                 except Exception as exc:
                     logger.error("API file log error: %s", exc)
 
-            if should_log:
+            is_webhook_path = normalized_path.startswith("/webhook") or "/webhook" in normalized_path
+            if should_log and (not is_webhook_path or status_code >= 400):
                 try:
                     client, tech_provider = _resolve_client_and_provider(request, body_dict)
                     category, action = _classify_request(path, method)

@@ -4,11 +4,12 @@ from .models import *
 # Register your models here.
 
 class CustomUserAdmin(BaseUserAdmin):
-    list_display = ('email', 'full_name', 'is_staff', 'is_active')
+    list_display = ('email', 'full_name', 'is_staff', 'is_active', 'token_version')
     list_filter = ('is_staff', 'is_active')
     fieldsets = (
         (None, {'fields': ('email', 'password')}),
         ('Personal info', {'fields': ('full_name',)}),
+        ('Security', {'fields': ('token_version',)}),
         ('Permissions', {'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
     )
     add_fieldsets = (
@@ -19,6 +20,14 @@ class CustomUserAdmin(BaseUserAdmin):
     )
     search_fields = ('email', 'full_name')
     ordering = ('email',)
+    actions = ['force_logout_users']
+
+    @admin.action(description='Force logout selected users from all devices')
+    def force_logout_users(self, request, queryset):
+        for user in queryset:
+            user.token_version = (user.token_version or 0) + 1
+            user.save(update_fields=['token_version'])
+        self.message_user(request, f"Logged out {queryset.count()} user(s) from all devices.")
 
 class CustomerAdmin(admin.ModelAdmin):
     search_fields = ['phone', 'name']
@@ -81,4 +90,15 @@ class AuditLogAdmin(admin.ModelAdmin):
             return f"TechProvider ({obj.tech_provider.name})"
         return "System / Anonymous"
 
-admin.site.register(AuditLog, AuditLogAdmin)
+admin.site.register(AuditLog, AuditLogAdmin)
+
+
+class LoginOTPAdmin(admin.ModelAdmin):
+    list_display = ['user', 'is_used', 'attempts', 'created_at', 'expires_at']
+    list_filter = ['is_used', 'created_at']
+    search_fields = ['user__email']
+    readonly_fields = ['user', 'code', 'created_at', 'expires_at', 'is_used', 'attempts']
+    ordering = ['-created_at']
+
+
+admin.site.register(LoginOTP, LoginOTPAdmin)

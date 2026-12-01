@@ -2196,10 +2196,10 @@ def _parse_date_range(request):
 
 @csrf_exempt
 def dashboard_summary(request):
-    from rest_framework_simplejwt.authentication import JWTAuthentication
+    from CRM.authentication import TwoFactorJWTAuthentication
     from rest_framework.exceptions import AuthenticationFailed
     
-    auth = JWTAuthentication()
+    auth = TwoFactorJWTAuthentication()
     try:
         user_auth_tuple = auth.authenticate(request)
         if not user_auth_tuple:
@@ -2282,10 +2282,10 @@ def dashboard_summary(request):
 @csrf_exempt
 def customer_list(request):
     # Parse JWT Token manually since this isn't a DRF APIView
-    from rest_framework_simplejwt.authentication import JWTAuthentication
+    from CRM.authentication import TwoFactorJWTAuthentication
     from rest_framework.exceptions import AuthenticationFailed
     
-    auth = JWTAuthentication()
+    auth = TwoFactorJWTAuthentication()
     try:
         user_auth_tuple = auth.authenticate(request)
         if not user_auth_tuple:
@@ -2465,11 +2465,11 @@ def customer_detail(request, phone):
 
 @csrf_exempt
 def conversation_list(request):
-    from rest_framework_simplejwt.authentication import JWTAuthentication
+    from CRM.authentication import TwoFactorJWTAuthentication
     from rest_framework.exceptions import AuthenticationFailed
     from django.db.models import Q
     
-    auth = JWTAuthentication()
+    auth = TwoFactorJWTAuthentication()
     try:
         user_auth_tuple = auth.authenticate(request)
         if not user_auth_tuple:
