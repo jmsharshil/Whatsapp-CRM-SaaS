@@ -133,69 +133,95 @@ def markdown_to_html(text: str) -> str:
 
 class SafeCache:
     """
-    Tries Django cache; falls back to a thread-safe in-process dict if Redis
-    is unavailable.  Each bot gets its own instance with a distinct prefix.
+    DB-backed shared session cache (table: jms_bot_cache, auto-created) so
+    multi-worker deployments (Azure/Gunicorn) share bot sessions across all
+    workers with zero extra setup. Falls back to in-process dict if DB fails.
     """
 
+    _table_ready = False
+    _table_lock  = Lock()
+
     def __init__(self, prefix: str = "sess:", default_ttl: int = 3600):
-        self.prefix        = prefix
-        self.default_ttl   = default_ttl
-        self._fallback     = {}
-        self._lock         = Lock()
-        self._use_fallback = False
-        try:
-            cache.set(f"__smoke_{prefix}__", "ok", 5)
-            if cache.get(f"__smoke_{prefix}__") != "ok":
-                self._use_fallback = True
-                logger.error("SafeCache[%s] smoke test failed; using fallback dict", prefix)
-            else:
-                logger.info("SafeCache[%s] — cache backend OK", prefix)
-        except Exception as e:
-            self._use_fallback = True
-            logger.error("SafeCache[%s] backend error; fallback dict: %s", prefix, e)
+        self.prefix      = prefix
+        self.default_ttl = default_ttl
+        self._fallback   = {}
+        self._lock       = Lock()
+
+    @classmethod
+    def _ensure_table(cls):
+        if cls._table_ready:
+            return
+        with cls._table_lock:
+            if cls._table_ready:
+                return
+            from django.db import connection
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS jms_bot_cache (
+                        cache_key VARCHAR(255) PRIMARY KEY,
+                        value_json TEXT NOT NULL,
+                        expires_at DOUBLE PRECISION NOT NULL
+                    )
+                    """
+                )
+            cls._table_ready = True
 
     def _k(self, key: str) -> str:
         return f"{self.prefix}{key}"
 
     def get(self, key: str, default=None):
         k = self._k(key)
-        if self._use_fallback:
-            with self._lock:
-                return self._fallback.get(k, default)
         try:
-            return cache.get(k, default=default)
+            self._ensure_table()
+            from django.db import connection
+            with connection.cursor() as cur:
+                cur.execute(
+                    "SELECT value_json, expires_at FROM jms_bot_cache WHERE cache_key = %s",
+                    [k],
+                )
+                row = cur.fetchone()
+            if not row:
+                return default
+            value_json, expires_at = row
+            if expires_at < time.time():
+                self.delete(key)
+                return default
+            return json.loads(value_json)
         except Exception as e:
-            logger.error("Cache get failed; fallback: %s", e)
-            self._use_fallback = True
+            logger.error("SafeCache DB get failed; fallback: %s", e)
             with self._lock:
                 return self._fallback.get(k, default)
 
     def set(self, key: str, value, timeout=None):
         k       = self._k(key)
         timeout = timeout if timeout is not None else self.default_ttl
-        if self._use_fallback:
-            with self._lock:
-                self._fallback[k] = value
-            return
+        expires = time.time() + float(timeout)
         try:
-            cache.set(k, value, timeout=timeout)
+            self._ensure_table()
+            payload = json.dumps(value, default=str)
+            from django.db import connection
+            with transaction.atomic():
+                with connection.cursor() as cur:
+                    cur.execute("DELETE FROM jms_bot_cache WHERE cache_key = %s", [k])
+                    cur.execute(
+                        "INSERT INTO jms_bot_cache (cache_key, value_json, expires_at) VALUES (%s, %s, %s)",
+                        [k, payload, expires],
+                    )
         except Exception as e:
-            logger.error("Cache set failed; fallback: %s", e)
-            self._use_fallback = True
+            logger.error("SafeCache DB set failed; fallback: %s", e)
             with self._lock:
                 self._fallback[k] = value
 
     def delete(self, key: str):
         k = self._k(key)
-        if self._use_fallback:
-            with self._lock:
-                self._fallback.pop(k, None)
-            return
         try:
-            cache.delete(k)
+            self._ensure_table()
+            from django.db import connection
+            with connection.cursor() as cur:
+                cur.execute("DELETE FROM jms_bot_cache WHERE cache_key = %s", [k])
         except Exception as e:
-            logger.error("Cache delete failed; fallback: %s", e)
-            self._use_fallback = True
+            logger.error("SafeCache DB delete failed; fallback: %s", e)
             with self._lock:
                 self._fallback.pop(k, None)
 
