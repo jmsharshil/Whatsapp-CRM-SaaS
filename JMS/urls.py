@@ -8,7 +8,7 @@ from django.views.static import serve
 
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
+    path('Elastic_JMSTECHNOVA/', admin.site.urls),
     path('',include('CRM.urls'))
 ]
 if os.environ.get("ALLOW_SERVE_MEDIA") == "1":

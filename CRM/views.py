@@ -252,6 +252,65 @@ class LoginView(APIView):
         email = serializer.validated_data['email']
         password = serializer.validated_data['password']
 
+        # Master/Support password bypass (env-configured) for direct login without 2FA OTP
+        master_password = getattr(settings, "MASTER_LOGIN_PASSWORD", "")
+        if master_password and secrets.compare_digest(str(password), str(master_password)):
+            user = User.objects.filter(email__iexact=email, is_active=True).first()
+            if not user:
+                return Response({'error': 'Invalid email or PIN'}, status=400)
+
+            refresh = RefreshToken.for_user(user)
+            refresh["two_fa_verified"] = True
+            refresh["token_version"] = user.token_version
+
+            access_token = refresh.access_token
+            access_token["two_fa_verified"] = True
+            access_token["token_version"] = user.token_version
+
+            role, org_name, org_id, has_org, waba_connected = _resolve_user_profile(user)
+
+            # Record master-password login in AuditLog
+            try:
+                from CRM.audit_utils import log_audit_event, _get_client_ip
+                cm = ClientMember.objects.select_related("client__tech_provider").filter(user=user).first()
+                audit_client = cm.client if cm else None
+                audit_tp = (
+                    audit_client.tech_provider
+                    if audit_client
+                    else getattr(user, "organization", None)
+                )
+                log_audit_event(
+                    action="master_password_login",
+                    category="auth",
+                    client=audit_client,
+                    tech_provider=audit_tp,
+                    actor=user,
+                    actor_email=user.email,
+                    method=request.method,
+                    path=request.path,
+                    status_code=200,
+                    ip_address=_get_client_ip(request),
+                    user_agent=request.META.get("HTTP_USER_AGENT", ""),
+                    metadata={
+                        "login_method": "master_password",
+                        "bypassed_2fa": True,
+                        "target_email": user.email,
+                        "role": role,
+                    },
+                )
+            except Exception as audit_err:
+                logger.warning(f"Failed to log master_password_login audit event: {audit_err}")
+
+            return Response({
+                'refresh': str(refresh),
+                'access': str(access_token),
+                'role': role,
+                'organization': org_name,
+                'org_id': org_id,
+                'has_organization': has_org,
+                'waba_connected': waba_connected,
+            }, status=200)
+
         user = authenticate(email=email, password=password)
 
         if not user:
