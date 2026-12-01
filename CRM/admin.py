@@ -15,7 +15,7 @@ class CustomUserAdmin(BaseUserAdmin):
     add_fieldsets = (
         (None, {
             'classes': ('wide',),
-            'fields': ('email', 'password', 'full_name', 'is_staff', 'is_active'),
+            'fields': ('email', 'full_name', 'password1', 'password2', 'is_staff', 'is_active'),
         }),
     )
     search_fields = ('email', 'full_name')

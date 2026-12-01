@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 # ── Meta WhatsApp Cloud API config ────────────────────────────────────────────
 WHATSAPP_TOKEN           = os.getenv("WHATSAPP_TOKEN")
-WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
+WHATSAPP_PHONE_NUMBER_ID = "1472208769305154"
 WHATSAPP_API_VERSION     = os.getenv("WHATSAPP_API_VERSION", "v22.0")
 
 # Thread-local override so multi-number routing (e.g. 1472208769305154) sends
@@ -20,18 +20,19 @@ _send_ctx = threading.local()
 
 
 def _resolve_token_for_phone_id(phone_number_id: str | None) -> str | None:
-    if not phone_number_id or phone_number_id == WHATSAPP_PHONE_NUMBER_ID:
+    pid = phone_number_id or WHATSAPP_PHONE_NUMBER_ID
+    if not pid:
         return WHATSAPP_TOKEN
     try:
         from CRM.models import ClientAccount, WABAAccount
-        client_acc = ClientAccount.objects.filter(phone_number_id=phone_number_id).first()
+        client_acc = ClientAccount.objects.filter(phone_number_id=pid).first()
         if client_acc and client_acc.access_token:
             return client_acc.access_token
-        waba_acc = WABAAccount.objects.filter(phone_number_id=phone_number_id).first()
+        waba_acc = WABAAccount.objects.filter(phone_number_id=pid).first()
         if waba_acc and waba_acc.access_token:
             return waba_acc.access_token
     except Exception as e:
-        logger.warning("Failed to resolve token for phone_number_id=%s: %s", phone_number_id, e)
+        logger.warning("Failed to resolve token for phone_number_id=%s: %s", pid, e)
     return WHATSAPP_TOKEN
 
 
