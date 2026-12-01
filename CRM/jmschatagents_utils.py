@@ -5,6 +5,8 @@ import threading
 import queue
 import time
 
+from contextlib import contextmanager
+
 logger = logging.getLogger(__name__)
 
 # ── Meta WhatsApp Cloud API config ────────────────────────────────────────────
@@ -12,21 +14,58 @@ WHATSAPP_TOKEN           = os.getenv("WHATSAPP_TOKEN")
 WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
 WHATSAPP_API_VERSION     = os.getenv("WHATSAPP_API_VERSION", "v22.0")
 
+# Thread-local override so multi-number routing (e.g. 1472208769305154) sends
+# replies from the same phone_number_id and token that received the message.
+_send_ctx = threading.local()
 
-def _api_url() -> str:
+
+def _resolve_token_for_phone_id(phone_number_id: str | None) -> str | None:
+    if not phone_number_id or phone_number_id == WHATSAPP_PHONE_NUMBER_ID:
+        return WHATSAPP_TOKEN
+    try:
+        from CRM.models import ClientAccount, WABAAccount
+        client_acc = ClientAccount.objects.filter(phone_number_id=phone_number_id).first()
+        if client_acc and client_acc.access_token:
+            return client_acc.access_token
+        waba_acc = WABAAccount.objects.filter(phone_number_id=phone_number_id).first()
+        if waba_acc and waba_acc.access_token:
+            return waba_acc.access_token
+    except Exception as e:
+        logger.warning("Failed to resolve token for phone_number_id=%s: %s", phone_number_id, e)
+    return WHATSAPP_TOKEN
+
+
+@contextmanager
+def jms_send_context(phone_number_id: str | None = None, token: str | None = None):
+    """Temporarily bind outbound MetaSendQueue messages to a specific phone_number_id/token."""
+    prev_pid = getattr(_send_ctx, "phone_number_id", None)
+    prev_tok = getattr(_send_ctx, "token", None)
+    _send_ctx.phone_number_id = phone_number_id or WHATSAPP_PHONE_NUMBER_ID
+    _send_ctx.token = token or _resolve_token_for_phone_id(_send_ctx.phone_number_id)
+    try:
+        yield
+    finally:
+        _send_ctx.phone_number_id = prev_pid
+        _send_ctx.token = prev_tok
+
+
+def _api_url(phone_number_id: str | None = None) -> str:
+    pid = phone_number_id or getattr(_send_ctx, "phone_number_id", None) or WHATSAPP_PHONE_NUMBER_ID
     return (
         f"https://graph.facebook.com/{WHATSAPP_API_VERSION}"
-        f"/{WHATSAPP_PHONE_NUMBER_ID}/messages"
+        f"/{pid}/messages"
     )
 
 
-def _headers() -> dict:
-    if not WHATSAPP_TOKEN:
+def _headers(token: str | None = None, phone_number_id: str | None = None) -> dict:
+    tok = token or getattr(_send_ctx, "token", None) or WHATSAPP_TOKEN
+    pid = phone_number_id or getattr(_send_ctx, "phone_number_id", None) or WHATSAPP_PHONE_NUMBER_ID
+    if not tok:
         raise RuntimeError("WHATSAPP_TOKEN is not set")
-    if not WHATSAPP_PHONE_NUMBER_ID:
+    if not pid:
         raise RuntimeError("WHATSAPP_PHONE_NUMBER_ID is not set")
     return {
-        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+        "Authorization": f"Bearer {tok}",
         "Content-Type": "application/json",
     }
 
@@ -57,6 +96,14 @@ class MetaSendQueue:
     def enqueue(self, payload: dict) -> bool:
         """Enqueue a payload for sending (non-blocking)."""
         payload["_enqueued_at"] = time.time()
+        if "_phone_number_id" not in payload:
+            ctx_pid = getattr(_send_ctx, "phone_number_id", None)
+            if ctx_pid:
+                payload["_phone_number_id"] = ctx_pid
+        if "_token" not in payload:
+            ctx_tok = getattr(_send_ctx, "token", None)
+            if ctx_tok:
+                payload["_token"] = ctx_tok
         self.queue.put(payload)
         return True
 
@@ -73,6 +120,8 @@ class MetaSendQueue:
     def _process_payload(self, payload: dict):
         """Send one payload with retries and exponential backoff."""
         clean        = {k: v for k, v in payload.items() if not k.startswith("_")}
+        phone_id     = payload.get("_phone_number_id")
+        token        = payload.get("_token")
         attempt      = 0
         delay        = 1.0
         max_attempts = payload.get("_max_retries", self.max_retries)
@@ -85,7 +134,7 @@ class MetaSendQueue:
                     attempt, max_attempts, clean.get("to"),
                 )
                 r = self.session.post(
-                    _api_url(), json=clean, headers=self._headers(), timeout=15
+                    _api_url(phone_id), json=clean, headers=self._headers(token, phone_id), timeout=15
                 )
                 status = r.status_code
 

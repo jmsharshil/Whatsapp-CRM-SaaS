@@ -312,6 +312,12 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
       - WhatsApp-API assistant bot (trigger: whatsapp)
       - JMS-Tech website analysis bot (trigger: jms)
     """
+    from CRM.jmschatagents_utils import jms_send_context
+    with jms_send_context(phone_number_id=phone_number_id):
+        _handle_jms_internal_message_inner(msg, value, phone_number_id)
+
+
+def _handle_jms_internal_message_inner(msg: dict, value: dict, phone_number_id: str = None):
     raw_phone = msg.get("from", "").strip()
     if not raw_phone:
         return
@@ -459,11 +465,13 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
         if contacts
         else ""
     )
+    client_obj = ClientAccount.objects.filter(phone_number_id=phone_number_id).first() if phone_number_id else None
     db_msg = save_message(
         phone=raw_phone,
         content=text,
         reply_of=None,
         client_name=client_name,
+        client_obj=client_obj,
         phone_number_id=phone_number_id,
     )
     inbound_msg_id = db_msg.id if db_msg else None
@@ -918,8 +926,8 @@ class WhatsAppWebhookView(APIView):
                             logger.info("[Webhook] Routing message to Khodiyar Seasonal Handler (Phone ID: %s)", phone_number_id)
                             handle_khodiyar_seasonal_message(msg, contacts[0] if contacts else {})
                         elif jmstechnova_phone_id and phone_number_id == jmstechnova_phone_id:
-                            logger.info("[Webhook] Routing message to JMSTechNova Bot (Phone ID: %s)", phone_number_id)
-                            handle_jmstechnova_message(msg, contacts[0] if contacts else {})
+                            logger.info("[Webhook] Routing message to JMS internal bot (JMSTechNova Phone ID: %s)", phone_number_id)
+                            _handle_jms_internal_message(msg, value, phone_number_id)
                         elif phone_number_id in SHREYS_PHONE_NUMBER_IDS:
                             logger.info("[Webhook] Routing message to Shreys Bot (Phone ID: %s)", phone_number_id)
                             sig = request.META.get("HTTP_X_HUB_SIGNATURE_256", "")
@@ -1038,7 +1046,7 @@ class WhatsAppWebhookView(APIView):
                                 db_msg.message_type = msg.get("type", "text")
                                 db_msg.meta_message_id = msg.get("id", "")
                                 db_msg.save(update_fields=["message_type", "meta_message_id"])
-                        elif phone_number_id == "1160424227149252":
+                        elif phone_number_id in ("1160424227149252", "1472208769305154"):
                             logger.info(f"[Webhook] Routing message to JMS internal bot for phone_number_id={phone_number_id}")
                             _handle_jms_internal_message(msg, value, phone_number_id)
                         elif client:
