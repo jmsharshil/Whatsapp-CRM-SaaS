@@ -20,6 +20,7 @@ from .icemake_df_utils import (
     tpl_icemake_df_state_1,
     tpl_icemake_df_state_2,
     tpl_icemake_df_state_3,
+    tpl_icemake_df_state_4,
     tpl_icemake_df_ask_pincode,
     tpl_icemake_df_ask_number,
     ask_icemake_df_model_number,
@@ -246,8 +247,10 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
                 tpl_icemake_df_state_1(number)
             elif current_page == 2:
                 tpl_icemake_df_state_2(number)
-            else:
+            elif current_page == 3:
                 tpl_icemake_df_state_3(number)
+            else:
+                tpl_icemake_df_state_4(number)
             return
         selected_state_text = display_body.strip()
         if selected_state_text.lower() == "next":
@@ -263,6 +266,11 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
                 session.ticket_data = td
                 session.save()
                 tpl_icemake_df_state_3(number)
+            elif current_page == 3:
+                td["state_page"] = 4
+                session.ticket_data = td
+                session.save()
+                tpl_icemake_df_state_4(number)
             return
 
         td = session.ticket_data or {}
