@@ -379,11 +379,12 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
         tpl_icemake_df_ask_issue(number)
 
     elif state == "AWAITING_ISSUE":
-        if msg_type != "text":
-            send_icemake_df_text(number, "Please enter a valid issue description.")
+        if msg_type not in ["interactive", "button"]:
+            send_icemake_df_text(number, "Please select a valid issue type from the list.")
+            tpl_icemake_df_ask_issue(number)
             return
         td = session.ticket_data or {}
-        td["issue_desc"] = text
+        td["issue_desc"] = display_body.strip()
         session.ticket_data = td
 
         # Generate ticket
@@ -986,11 +987,11 @@ class IceMakeDFDataAPIView(APIView):
                                     elif any(w in prev_text for w in ["registered 10-digit mobile", "at least 10 digits", "registered phone number", "ice_support_ask_number"]):
                                         day_extracted_td["registered_mobile"] = curr_text
                                         day_extracted_td["mobile"] = curr_text
-                                    elif any(w in prev_text for w in ["select your complaint type", "icemake_complaint"]):
+                                    elif any(w in prev_text for w in ["select your complaint type", "icemake_complaint_", "icemake_complaint"]):
                                         day_extracted_td["complaint_type"] = curr_text
                                     elif any(w in prev_text for w in ["model number", "enter a valid model number", "ice_support_ask_model_number"]):
                                         day_extracted_td["model_number"] = curr_text
-                                    elif any(w in prev_text for w in ["describe the issue", "briefly describe", "issue description", "ice_support_ask_issue"]):
+                                    elif any(w in prev_text for w in ["select your issue type", "describe the issue", "briefly describe", "issue description", "icemake_complaint_issue", "ice_support_ask_issue"]):
                                         day_extracted_td["issue_desc"] = curr_text
 
                             if is_active_session and d == sorted_dates[0] and td:

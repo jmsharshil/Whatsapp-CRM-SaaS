@@ -318,7 +318,7 @@ def tpl_icemake_df_registered_number_confirmation(to: str, number: str):
 
 
 def tpl_icemake_df_complaint(to: str):
-    return _meta_post_icemake_df(_icemake_df_template_payload(to, "icemake_complaint"))
+    return _meta_post_icemake_df(_icemake_df_template_payload(to, "icemake_complaint_"))
 
 
 def ask_icemake_df_model_number(to: str):
@@ -326,7 +326,7 @@ def ask_icemake_df_model_number(to: str):
 
 
 def tpl_icemake_df_ask_issue(to: str):
-    return _meta_post_icemake_df(_icemake_df_template_payload(to, "ice_support_ask_issue"))
+    return _meta_post_icemake_df(_icemake_df_template_payload(to, "icemake_complaint_issue"))
 
 
 def tpl_icemake_df_customer(to: str, customer_name: str, ticket_no: str, state: str, contact_number: str, model_number: str):
