@@ -37,6 +37,27 @@ from .icemake_df_utils import (
 logger = logging.getLogger(__name__)
 
 
+MODEL_NUMBER_RULES = {
+    "VCB": 10,  # Visi cooler (e.g. VCB2502116)
+    "DF": 10,   # Visi cooler / Hard Top Freezer (e.g. DF25008959)
+    "CIM": 18,  # Hard Top Freezer (e.g. CIM305B501-25030653)
+    "DIM": 19,  # Combi freezer (e.g. DIM405BX01-260500067)
+    "GIM": 19,  # Glass top freezer (e.g. GIM268E404-261000012)
+}
+
+
+def is_valid_icemake_df_model_number(raw_text: str) -> bool:
+    if not raw_text:
+        return False
+    cleaned = re.sub(r"[\s\-]+", "", raw_text.strip().upper())
+    if not cleaned.isalnum():
+        return False
+    for prefix, expected_len in MODEL_NUMBER_RULES.items():
+        if cleaned.startswith(prefix) and len(cleaned) == expected_len:
+            return True
+    return False
+
+
 class ConversationSession:
     def __init__(self, conv):
         self._conv = conv
@@ -347,11 +368,11 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
         ask_icemake_df_model_number(number)
 
     elif state == "AWAITING_MODEL_NUMBER":
-        if msg_type != "text" or not text:
+        if msg_type != "text" or not is_valid_icemake_df_model_number(text):
             send_icemake_df_text(number, "Please enter a valid Model Number.")
             return
         td = session.ticket_data or {}
-        td["model_number"] = text
+        td["model_number"] = text.strip().upper()
         session.ticket_data = td
         session.state = "AWAITING_ISSUE"
         session.save()
