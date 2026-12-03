@@ -2351,9 +2351,15 @@ def _get_tech_org(user):
 def _meta_get(path: str, token: str, params: dict = None):
     """GET /{META_GRAPH_BASE}/{path}. Returns (data_dict, is_success)."""
     try:
+        from CRM.META.meta_security import compute_appsecret_proof
+
+        req_params = {"access_token": token, **(params or {})}
+        proof = compute_appsecret_proof(token)
+        if proof:
+            req_params["appsecret_proof"] = proof
         resp = httpx.get(
             f"{META_GRAPH_BASE}/{path}",
-            params={"access_token": token, **(params or {})},
+            params=req_params,
             timeout=10,
         )
         return resp.json(), resp.is_success
