@@ -369,7 +369,7 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
 
     elif state == "AWAITING_MODEL_NUMBER":
         if msg_type != "text" or not is_valid_icemake_df_model_number(text):
-            send_icemake_df_text(number, "Please enter a valid Model Number.")
+            send_icemake_df_text(number, "Please enter a valid Serial Number.")
             return
         td = session.ticket_data or {}
         td["model_number"] = text.strip().upper()
