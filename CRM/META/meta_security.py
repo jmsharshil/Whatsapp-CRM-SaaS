@@ -211,7 +211,17 @@ def install_meta_appsecret_proof_hook() -> None:
             is_meta = "graph.facebook.com" in str(url)
             payload = kwargs.get("json") if "json" in kwargs else kwargs.get("data")
             try:
-                url = attach_appsecret_proof(url, headers=headers, params=params)
+                if is_meta and isinstance(params, dict) and "appsecret_proof" not in params:
+                    token = _extract_token(headers, params, parse_qsl(urlsplit(str(url)).query, keep_blank_values=True))
+                    if token:
+                        secret = get_meta_app_secret()
+                        if not secret:
+                            raise RuntimeError("META_APP_SECRET is not configured — blocking Meta Graph API call")
+                        new_params = dict(params)
+                        new_params["appsecret_proof"] = compute_appsecret_proof(token, secret)
+                        kwargs["params"] = new_params
+                else:
+                    url = attach_appsecret_proof(url, headers=headers, params=params)
                 response = orig_session_request(self, method, url, *args, **kwargs)
             except Exception as exc:
                 if is_meta:
@@ -243,7 +253,17 @@ def install_meta_appsecret_proof_hook() -> None:
             is_meta = "graph.facebook.com" in str(url)
             payload = kwargs.get("json") if "json" in kwargs else kwargs.get("data")
             try:
-                url = attach_appsecret_proof(str(url), headers=headers, params=params)
+                if is_meta and isinstance(params, dict) and "appsecret_proof" not in params:
+                    token = _extract_token(headers, params, parse_qsl(urlsplit(str(url)).query, keep_blank_values=True))
+                    if token:
+                        secret = get_meta_app_secret()
+                        if not secret:
+                            raise RuntimeError("META_APP_SECRET is not configured — blocking Meta Graph API call")
+                        new_params = dict(params)
+                        new_params["appsecret_proof"] = compute_appsecret_proof(token, secret)
+                        kwargs["params"] = new_params
+                else:
+                    url = attach_appsecret_proof(str(url), headers=headers, params=params)
                 response = orig_httpx_request(self, method, url, *args, **kwargs)
             except Exception as exc:
                 if is_meta:
