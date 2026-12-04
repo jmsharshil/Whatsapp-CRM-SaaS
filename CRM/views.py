@@ -2893,7 +2893,7 @@ def _authenticate_client(request):
         phone_number_id = auth_header.replace("Bearer ", "").strip()
     if not phone_number_id:
         return None, JsonResponse({"error": "phone_number_id is required in Authorization header"}, status=401)
-    if phone_number_id not in ["1160424227149252", "1232951769906831"]:
+    if phone_number_id not in ["1472208769305154", "1160424227149252", "1232951769906831"]:
         return None, JsonResponse({"error": "Unauthorized phone_number_id. Only JMS is allowed."}, status=403)
         
     return phone_number_id, None

@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 # ── Meta WhatsApp Cloud API config ────────────────────────────────────────────
 WHATSAPP_TOKEN           = os.getenv("WHATSAPP_TOKEN")
-WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
+WHATSAPP_PHONE_NUMBER_ID = "1472208769305154"
 WHATSAPP_API_VERSION     = os.getenv("WHATSAPP_API_VERSION", "v22.0")
 
 
@@ -20,13 +20,28 @@ def _api_url() -> str:
     )
 
 
+def _get_token() -> str:
+    try:
+        from CRM.models import ClientAccount, WABAAccount
+        client_acc = ClientAccount.objects.filter(phone_number_id=WHATSAPP_PHONE_NUMBER_ID).first()
+        if client_acc and client_acc.access_token:
+            return client_acc.access_token
+        waba_acc = WABAAccount.objects.filter(phone_number_id=WHATSAPP_PHONE_NUMBER_ID).first()
+        if waba_acc and waba_acc.access_token:
+            return waba_acc.access_token
+    except Exception as e:
+        logger.warning("Could not fetch DB token for %s: %s", WHATSAPP_PHONE_NUMBER_ID, e)
+    return WHATSAPP_TOKEN
+
+
 def _headers() -> dict:
-    if not WHATSAPP_TOKEN:
-        raise RuntimeError("WHATSAPP_TOKEN is not set")
+    token = _get_token()
+    if not token:
+        raise RuntimeError("WHATSAPP_TOKEN is not set and no DB token found")
     if not WHATSAPP_PHONE_NUMBER_ID:
         raise RuntimeError("WHATSAPP_PHONE_NUMBER_ID is not set")
     return {
-        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+        "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
     }
 

@@ -917,9 +917,7 @@ class WhatsAppWebhookView(APIView):
                         elif khodiyar_phone_id and phone_number_id == khodiyar_phone_id:
                             logger.info("[Webhook] Routing message to Khodiyar Seasonal Handler (Phone ID: %s)", phone_number_id)
                             handle_khodiyar_seasonal_message(msg, contacts[0] if contacts else {})
-                        elif jmstechnova_phone_id and phone_number_id == jmstechnova_phone_id:
-                            logger.info("[Webhook] Routing message to JMSTechNova Bot (Phone ID: %s)", phone_number_id)
-                            handle_jmstechnova_message(msg, contacts[0] if contacts else {})
+                        # Diverted 1472208769305154 to JMS ChatAgents (_handle_jms_internal_message) below
                         elif phone_number_id in SHREYS_PHONE_NUMBER_IDS:
                             logger.info("[Webhook] Routing message to Shreys Bot (Phone ID: %s)", phone_number_id)
                             sig = request.META.get("HTTP_X_HUB_SIGNATURE_256", "")
@@ -1038,7 +1036,7 @@ class WhatsAppWebhookView(APIView):
                                 db_msg.message_type = msg.get("type", "text")
                                 db_msg.meta_message_id = msg.get("id", "")
                                 db_msg.save(update_fields=["message_type", "meta_message_id"])
-                        elif phone_number_id == "1160424227149252":
+                        elif phone_number_id == "1472208769305154":
                             logger.info(f"[Webhook] Routing message to JMS internal bot for phone_number_id={phone_number_id}")
                             _handle_jms_internal_message(msg, value, phone_number_id)
                         elif client:
@@ -1085,6 +1083,10 @@ class WhatsAppWebhookView(APIView):
 
                 # ── Process status updates ────────────────────────────────
                 for stat in value.get("statuses", []):
+                    # print(
+                    #     f"[META STATUS] phone_id={phone_number_id} to={stat.get('recipient_id')} "
+                    #     f"status={stat.get('status')} errors={stat.get('errors')}"
+                    # )
                     try:
                         _handle_status_update(stat)
                         if phone_number_id in SHREYS_PHONE_NUMBER_IDS:
