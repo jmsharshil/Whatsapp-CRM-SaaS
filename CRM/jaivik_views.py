@@ -21,9 +21,24 @@ def _jaivik_api_url() -> str:
     return f"https://graph.facebook.com/{version}/{JAIVIK_PHONE_NUMBER_ID}/messages"
 
 def _jaivik_headers() -> dict:
-    token = os.getenv("WHATSAPP_TOKEN")
+    from .models import ClientAccount, WABAAccount
+    token = None
+    try:
+        c_acc = ClientAccount.objects.filter(phone_number_id=JAIVIK_PHONE_NUMBER_ID).first()
+        if c_acc and c_acc.access_token:
+            token = c_acc.access_token
+        if not token:
+            w_acc = WABAAccount.objects.filter(phone_number_id=JAIVIK_PHONE_NUMBER_ID).first()
+            if w_acc and w_acc.access_token:
+                token = w_acc.access_token
+    except Exception as e:
+        logger.warning(f"[Jaivik] Could not fetch DB access_token: {e}")
+
+    if not token:
+        logger.error(f"[Jaivik] No access_token found in DB for phone_number_id={JAIVIK_PHONE_NUMBER_ID}")
+
     return {
-        "Authorization": f"Bearer {token}",
+        "Authorization": f"Bearer {token or ''}",
         "Content-Type": "application/json",
     }
 
