@@ -1126,10 +1126,10 @@ def _handle_status_update(status_payload: dict):
     error_data = status_payload.get("errors", [])
     recipient_id = status_payload.get("recipient_id", "")
     
-    print(f"\n==================== [WEBHOOK STATUS RECEIVED] ====================")
-    print(f"🔹 wamid: {wa_msg_id}")
-    print(f"🔹 Status: {new_status}")
-    print(f"🔹 Recipient: {recipient_id}")
+    # print(f"\n==================== [WEBHOOK STATUS RECEIVED] ====================")
+    # print(f"🔹 wamid: {wa_msg_id}")
+    # print(f"🔹 Status: {new_status}")
+    # print(f"🔹 Recipient: {recipient_id}")
 
     if not wa_msg_id or not new_status:
         # print("⚠️ [WEBHOOK STATUS] Missing wa_msg_id or status")
@@ -1151,7 +1151,7 @@ def _handle_status_update(status_payload: dict):
             else:
                 err_parts.append(str(e))
         err_text = "; ".join(err_parts) if err_parts else json.dumps(error_data)
-        print(f"⚠️ [WEBHOOK ERROR] {err_text}")
+        # print(f"⚠️ [WEBHOOK ERROR] {err_text}")
 
     # 1. Update Message model
     updated = Message.objects.filter(meta_message_id=wa_msg_id).update(
