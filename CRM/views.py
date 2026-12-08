@@ -3300,27 +3300,63 @@ def avantika_history_api(request):
     """API to return history and live report of Avantika/Jaivik campaign sent."""
     auth_err = _strict_avantika_auth(request)
     if auth_err: return auth_err
-    
-    from .models import AvantikaCampaignHistory, Message
-    import re
-    
-    is_api = request.headers.get("Authorization", "").startswith("Bearer ")
 
-    history_records = AvantikaCampaignHistory.objects.all().order_by('-sent_at')
-    
+    if request.method != "GET":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+
+    from .models import AvantikaCampaignHistory, Message
+    from django.db.models import Q, Count
+    import re
+    import datetime
+
+    history_records = AvantikaCampaignHistory.objects.select_related('contact').all().order_by('-sent_at')
+
     # Filter by specific template/campaign if provided
-    template_id = request.GET.get('template_id')
+    template_id = (request.GET.get('template_id') or '').strip()
     if template_id:
-        history_records = history_records.filter(template_id=template_id)
-        
-    campaign_run_id = request.GET.get('campaign_run_id')
+        if not template_id.isdigit():
+            return JsonResponse({"error": "Invalid template_id. Must be an integer."}, status=400)
+        history_records = history_records.filter(template_id=int(template_id))
+
+    campaign_run_id = (request.GET.get('campaign_run_id') or '').strip()
     if campaign_run_id:
         history_records = history_records.filter(campaign_run_id=campaign_run_id)
+
+    # Filter by status (sent, delivered, read, failed)
+    status_filter = (request.GET.get('status') or '').strip().lower()
+    if status_filter:
+        if status_filter not in ["sent", "delivered", "read", "failed"]:
+            return JsonResponse({"error": "Invalid status. Allowed: sent, delivered, read, failed."}, status=400)
+        history_records = history_records.filter(status__iexact=status_filter)
+
+    # Search by phone or name
+    search_query = (request.GET.get('search') or request.GET.get('q') or '').strip()
+    if search_query:
+        history_records = history_records.filter(
+            Q(phone__icontains=search_query) | Q(name__icontains=search_query)
+        )
+
+    # Filter by date range (YYYY-MM-DD)
+    date_from = (request.GET.get('date_from') or '').strip()
+    if date_from:
+        try:
+            datetime.datetime.strptime(date_from, '%Y-%m-%d')
+            history_records = history_records.filter(sent_at__date__gte=date_from)
+        except ValueError:
+            return JsonResponse({"error": "Invalid date_from format. Use YYYY-MM-DD."}, status=400)
+
+    date_to = (request.GET.get('date_to') or '').strip()
+    if date_to:
+        try:
+            datetime.datetime.strptime(date_to, '%Y-%m-%d')
+            history_records = history_records.filter(sent_at__date__lte=date_to)
+        except ValueError:
+            return JsonResponse({"error": "Invalid date_to format. Use YYYY-MM-DD."}, status=400)
 
     # Collect wamids from error_message field
     wamid_map = {}
     wamids_to_lookup = []
-    
+
     total_records_count = history_records.count()
 
     # Pagination parameters: ?page=1&page_size=50 (or ?limit=50)
@@ -3362,6 +3398,7 @@ def avantika_history_api(request):
             "has_next": total_records_count > 200,
             "has_previous": False,
         }
+
     for rec in history_list:
         err = rec.error_message or ""
         match = re.search(r"wamid:([a-zA-Z0-9_\-\.]+)", err)
@@ -3379,18 +3416,13 @@ def avantika_history_api(request):
         for m in messages_qs:
             msg_status_lookup[m['meta_message_id']] = m
 
-    sent_count = 0
-    delivered_count = 0
-    read_count = 0
-    failed_count = 0
-
     records_to_sync = []
     data = []
     for record in history_list:
         live_status = record.status
         wamid = wamid_map.get(record.id)
         meta_msg_info = msg_status_lookup.get(wamid) if wamid else None
-        
+
         if meta_msg_info:
             meta_status = meta_msg_info.get("status", "").lower()
             if meta_status in ["delivered", "read", "failed", "sent"]:
@@ -3398,19 +3430,6 @@ def avantika_history_api(request):
                 if live_status != record.status:
                     record.status = live_status
                     records_to_sync.append(record)
-
-        status_lower = live_status.lower()
-        if status_lower == "read":
-            read_count += 1
-            delivered_count += 1
-            sent_count += 1
-        elif status_lower == "delivered":
-            delivered_count += 1
-            sent_count += 1
-        elif status_lower == "sent":
-            sent_count += 1
-        elif status_lower == "failed":
-            failed_count += 1
 
         clean_error = ""
         if record.error_message:
@@ -3426,19 +3445,32 @@ def avantika_history_api(request):
             "sent_at": record.sent_at.isoformat() if record.sent_at else None,
             "error_message": clean_error
         })
-        
+
     if records_to_sync:
         try:
             AvantikaCampaignHistory.objects.bulk_update(records_to_sync, ['status'], batch_size=100)
         except Exception as be:
             logger.debug(f"Non-critical bulk_update error in history api: {be}")
 
+    # Compute accurate overall counts across the entire filtered queryset (not just current page)
+    status_agg = history_records.values('status').annotate(c=Count('id'))
+    raw_counts = {"sent": 0, "delivered": 0, "read": 0, "failed": 0}
+    for row in status_agg:
+        st = (row['status'] or '').lower()
+        if st in raw_counts:
+            raw_counts[st] += row['c']
+
+    read_count = raw_counts["read"]
+    delivered_count = raw_counts["delivered"] + read_count
+    sent_count = raw_counts["sent"] + delivered_count
+    failed_count = raw_counts["failed"]
+
     report = {
         "sent": sent_count,
         "delivered": delivered_count,
         "read": read_count,
         "failed": failed_count,
-        "total": len(data)
+        "total": total_records_count
     }
 
     return JsonResponse({
