@@ -3434,6 +3434,8 @@ def avantika_history_api(request):
         clean_error = ""
         if record.error_message:
             clean_error = re.sub(r"wamid:[a-zA-Z0-9_\-\.=+/]+", "", record.error_message).strip()
+        if not clean_error and meta_msg_info and meta_msg_info.get("error_message"):
+            clean_error = str(meta_msg_info.get("error_message")).strip()
 
         data.append({
             "id": record.id,
