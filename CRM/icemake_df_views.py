@@ -368,10 +368,24 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
         ask_icemake_df_model_number(number)
 
     elif state == "AWAITING_MODEL_NUMBER":
+        td = session.ticket_data or {}
         if msg_type != "text" or not is_valid_icemake_df_model_number(text):
+            attempts = td.get("model_attempts", 0) + 1
+            if attempts >= 3:
+                session.state = "SESSION_CLOSED"
+                session.ticket_data = {}
+                session.save()
+                send_icemake_df_text(
+                    number,
+                    "You have entered an invalid Serial Number 3 times. Please check the proper Serial Number from your bill and try again later. Thank you!\n\nTo start a new session, reply with Hi."
+                )
+                return
+            td["model_attempts"] = attempts
+            session.ticket_data = td
+            session.save()
             send_icemake_df_text(number, "Please enter a valid Serial Number.")
             return
-        td = session.ticket_data or {}
+        td.pop("model_attempts", None)
         td["model_number"] = text.strip().upper()
         session.ticket_data = td
         session.state = "AWAITING_ISSUE"
