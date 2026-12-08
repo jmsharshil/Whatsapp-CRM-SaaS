@@ -377,7 +377,9 @@ def handle_icemake_df_message(msg: dict, contact: dict = None):
                 session.save()
                 send_icemake_df_text(
                     number,
-                    "You have entered an invalid Serial Number 3 times. Please check the proper Serial Number from your bill and try again later. Thank you!\n\nTo start a new session, reply with Hi."
+                    "You have entered an invalid Serial Number 3 times. Please check the correct Serial Number on your bill and your product and try again later.\n\n"
+                    "Thank you for connecting with Ice Make Refrigeration Limited – 24x7 DF Division Customer Care Support.\n\n"
+                    "To start a new session, reply with Hi."
                 )
                 return
             td["model_attempts"] = attempts
