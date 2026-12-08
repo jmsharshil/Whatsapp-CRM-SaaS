@@ -3431,6 +3431,9 @@ def avantika_history_api(request):
                     record.status = live_status
                     records_to_sync.append(record)
 
+        if status_filter and live_status.lower() != status_filter:
+            continue
+
         clean_error = ""
         if record.error_message:
             clean_error = re.sub(r"wamid:[a-zA-Z0-9_\-\.=+/]+", "", record.error_message).strip()
