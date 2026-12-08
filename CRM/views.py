@@ -3401,7 +3401,7 @@ def avantika_history_api(request):
 
     for rec in history_list:
         err = rec.error_message or ""
-        match = re.search(r"wamid:([a-zA-Z0-9_\-\.]+)", err)
+        match = re.search(r"wamid:([a-zA-Z0-9_\-\.=+/]+)", err)
         if match:
             wamid = match.group(1)
             wamid_map[rec.id] = wamid
@@ -3433,7 +3433,7 @@ def avantika_history_api(request):
 
         clean_error = ""
         if record.error_message:
-            clean_error = re.sub(r"wamid:[a-zA-Z0-9_\-\.]+", "", record.error_message).strip()
+            clean_error = re.sub(r"wamid:[a-zA-Z0-9_\-\.=+/]+", "", record.error_message).strip()
 
         data.append({
             "id": record.id,
