@@ -210,7 +210,7 @@ def _get_client_by_phone_number_id(phone_number_id: str):
 # Media download for Insight
 # ─────────────────────────────────────────────────────────────────────────────
 
-def download_insight_media_from_whatsapp(media_id: str, access_token: str) -> str:
+def download_insight_media_from_whatsapp(media_id: str, access_token: str, folder: str = "insightmedia") -> str:
     if not access_token:
         logger.warning("[INSIGHT] Cannot download media %s: No access_token provided", media_id)
         return ""
@@ -253,7 +253,7 @@ def download_insight_media_from_whatsapp(media_id: str, access_token: str) -> st
             if not ext or len(ext) > 6 or not ext.isalnum():
                 ext = "bin"
             
-        file_name = f"insightmedia/{uuid.uuid4().hex}.{ext}"
+        file_name = f"{folder.strip('/')}/{uuid.uuid4().hex}.{ext}"
         saved_path = default_storage.save(file_name, ContentFile(file_res.content))
         return default_storage.url(saved_path)
     except Exception as e:
@@ -881,9 +881,25 @@ class WhatsAppWebhookView(APIView):
                             raw_phone = _normalize_e164_phone(msg.get("from", ""))
                             text = _extract_text_for_routing(msg) or ""
                             msg_type = msg.get("type", "text")
-                            if not text and msg_type != "text":
-                                text = f"[{msg_type.upper()}]"
                             client_acc = client if client else ClientAccount.objects.filter(phone_number_id=phone_number_id).first()
+
+                            if msg_type in ["image", "video", "audio", "document", "sticker"]:
+                                media_id = msg.get(msg_type, {}).get("id")
+                                if media_id:
+                                    token = client_acc.access_token if (client_acc and client_acc.access_token) else None
+                                    if not token:
+                                        w_acc = WABAAccount.objects.filter(phone_number_id=phone_number_id).first()
+                                        if w_acc and w_acc.access_token:
+                                            token = w_acc.access_token
+                                    dl_url = download_insight_media_from_whatsapp(media_id, token, folder="jaivik_media") if token else ""
+                                    prefix = f"[{msg_type.upper()}]"
+                                    media_text = f"{prefix} {dl_url}" if dl_url else prefix
+                                    text = f"{media_text}\n{text}" if text else media_text
+                                elif not text:
+                                    text = f"[{msg_type.upper()}]"
+                            elif not text and msg_type != "text":
+                                text = f"[{msg_type.upper()}]"
+
                             client_name = contacts[0].get("profile", {}).get("name", "") if contacts else ""
                             db_msg = save_message(
                                 phone=raw_phone,
