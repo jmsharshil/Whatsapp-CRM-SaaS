@@ -3020,6 +3020,94 @@ def avantika_template_view(request):
     })
 
 
+@csrf_exempt
+def avantika_preview_view(request):
+    """In-memory PIL preview API: returns exact image/jpeg without saving to DB or storage."""
+    auth_err = _strict_avantika_auth(request)
+    if auth_err:
+        return auth_err
+
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+
+    from django.http import HttpResponse
+    from .models import AvantikaTemplate
+    from .jaivik_views import render_avantika_image_bytes
+
+    active_template = AvantikaTemplate.objects.filter(is_active=True).first()
+    uploaded_image = request.FILES.get("base_image")
+
+    if not uploaded_image and (not active_template or not active_template.base_image):
+        return JsonResponse({"error": "No base_image provided and no active template found."}, status=400)
+
+    def _safe_int(val, default):
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return int(default)
+
+    name_x = _safe_int(request.POST.get("name_x"), active_template.name_x if active_template else 100)
+    name_y = _safe_int(request.POST.get("name_y"), active_template.name_y if active_template else 100)
+    font_size = _safe_int(request.POST.get("font_size"), active_template.font_size if active_template else 60)
+    address_font_size = _safe_int(
+        request.POST.get("address_font_size"),
+        getattr(active_template, "address_font_size", 45) if active_template else 45,
+    )
+    phone_font_size = _safe_int(
+        request.POST.get("phone_font_size"),
+        getattr(active_template, "phone_font_size", 45) if active_template else 45,
+    )
+    text_color = (request.POST.get("text_color") or (active_template.text_color if active_template else "#000000")).strip()
+    name_font = (request.POST.get("name_font") or (getattr(active_template, "name_font", "framdcn.ttf") if active_template else "framdcn.ttf")).strip()
+    address_font = (request.POST.get("address_font") or (getattr(active_template, "address_font", "framdcn.ttf") if active_template else "framdcn.ttf")).strip()
+    phone_font = (request.POST.get("phone_font") or (getattr(active_template, "phone_font", "framdcn.ttf") if active_template else "framdcn.ttf")).strip()
+
+    sample_name = (request.POST.get("sample_name") or request.POST.get("name") or "Sample Name").strip()
+    sample_address = (request.POST.get("sample_address") or request.POST.get("address") or "Sample Address, City").strip()
+    sample_phone = (request.POST.get("sample_phone") or request.POST.get("phone") or "9876543210").strip()
+
+    try:
+        if uploaded_image:
+            jpeg_bytes = render_avantika_image_bytes(
+                base_image_file=uploaded_image,
+                name=sample_name,
+                phone=sample_phone,
+                address=sample_address,
+                name_x=name_x,
+                name_y=name_y,
+                font_size=font_size,
+                address_font_size=address_font_size,
+                phone_font_size=phone_font_size,
+                text_color=text_color,
+                name_font=name_font,
+                address_font=address_font,
+                phone_font=phone_font,
+            )
+        else:
+            with active_template.base_image.open("rb") as f:
+                jpeg_bytes = render_avantika_image_bytes(
+                    base_image_file=f,
+                    name=sample_name,
+                    phone=sample_phone,
+                    address=sample_address,
+                    name_x=name_x,
+                    name_y=name_y,
+                    font_size=font_size,
+                    address_font_size=address_font_size,
+                    phone_font_size=phone_font_size,
+                    text_color=text_color,
+                    name_font=name_font,
+                    address_font=address_font,
+                    phone_font=phone_font,
+                )
+    except Exception as e:
+        return JsonResponse({"error": f"Failed to render preview: {str(e)}"}, status=500)
+
+    response = HttpResponse(jpeg_bytes, content_type="image/jpeg")
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 import csv
 import io
 

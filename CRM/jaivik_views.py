@@ -147,120 +147,142 @@ def _handle_avantika_bot(phone: str, text: str, phone_number_id: str = None, inb
     return True
 
 
-def generate_avantika_image(contact, active_template) -> str:
+def render_avantika_image_bytes(
+    base_image_file,
+    name: str,
+    phone: str,
+    address: str = "",
+    name_x: int = 100,
+    name_y: int = 100,
+    font_size: int = 60,
+    address_font_size: int = 45,
+    phone_font_size: int = 45,
+    text_color: str = "#000000",
+    name_font: str = "framdcn.ttf",
+    address_font: str = "framdcn.ttf",
+    phone_font: str = "framdcn.ttf",
+) -> bytes:
+    """Render personalized Avantika JPEG image in-memory using PIL (pixel-identical for preview & campaign)."""
     from PIL import Image, ImageDraw, ImageFont
     from io import BytesIO
+
+    clean_phone = (phone or "").strip().lstrip('+')
+
+    img = Image.open(base_image_file).convert("RGB")
+    draw = ImageDraw.Draw(img)
+
+    def get_specific_font(font_filename, size):
+        crm_dir = os.path.dirname(os.path.abspath(__file__))
+        fonts_dir = os.path.join(crm_dir, 'fonts')
+
+        name_map = {
+            'franklin gothic medium cond': 'framdcn.ttf',
+            'framdcn': 'framdcn.ttf',
+            'framdcn.ttf': 'framdcn.ttf',
+            'calibri': 'calibri.ttf',
+            'calibri.ttf': 'calibri.ttf',
+            'microsoft uighur': 'msuighur.ttf',
+            'msuighur': 'msuighur.ttf',
+            'msuighur.ttf': 'msuighur.ttf',
+            'sitla heading semi bold': 'SitkaVF.ttf',
+            'sitka heading': 'SitkaVF.ttf',
+            'sitkavf': 'SitkaVF.ttf',
+            'sitkavf.ttf': 'SitkaVF.ttf',
+            'sylfaen': 'sylfaen.ttf',
+            'sylfaen.ttf': 'sylfaen.ttf',
+        }
+        clean_key = (font_filename or '').strip().lower()
+        resolved_file = name_map.get(clean_key, font_filename or 'framdcn.ttf')
+
+        font_paths = [
+            os.path.join(fonts_dir, resolved_file),
+            os.path.join(settings.BASE_DIR, 'CRM', 'fonts', resolved_file),
+            os.path.join(fonts_dir, font_filename or 'framdcn.ttf'),
+            os.path.join(settings.BASE_DIR, 'CRM', 'fonts', font_filename or 'framdcn.ttf'),
+            resolved_file,
+            font_filename or 'framdcn.ttf',
+            os.path.join(r"C:\Windows\Fonts", resolved_file),
+            os.path.join(fonts_dir, 'framdcn.ttf'),
+        ]
+
+        for path in font_paths:
+            try:
+                return ImageFont.truetype(path, size)
+            except IOError:
+                continue
+        return ImageFont.load_default()
+
+    loaded_name_font = get_specific_font(name_font, int(font_size))
+    loaded_address_font = get_specific_font(address_font, int(address_font_size))
+    loaded_phone_font = get_specific_font(phone_font, int(phone_font_size))
+
+    display_name = (name or "").strip()
+    next_y = int(name_y)
+
+    if display_name:
+        draw.text((int(name_x), next_y), display_name, fill=text_color, font=loaded_name_font, anchor="mt")
+        name_bbox = draw.textbbox((int(name_x), next_y), display_name, font=loaded_name_font, anchor="mt")
+        next_y = name_bbox[3] + 12
+
+    clean_address = (address or "").strip()
+    if clean_address:
+        draw.text((int(name_x), next_y), clean_address, fill=text_color, font=loaded_address_font, anchor="mt")
+        address_bbox = draw.textbbox((int(name_x), next_y), clean_address, font=loaded_address_font, anchor="mt")
+        next_y = address_bbox[3] + 12
+
+    if len(clean_phone) == 10:
+        formatted_phone = f"+91 {clean_phone}"
+    elif len(clean_phone) == 12 and clean_phone.startswith("91"):
+        formatted_phone = f"+91 {clean_phone[2:]}"
+    else:
+        formatted_phone = clean_phone
+
+    if formatted_phone:
+        draw.text((int(name_x), next_y), formatted_phone, fill=text_color, font=loaded_phone_font, anchor="mt")
+
+    buffer = BytesIO()
+    img.save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+def generate_avantika_image(contact, active_template) -> str:
     from django.core.files.base import ContentFile
     from django.core.files.storage import default_storage
-    
+    import time
+
     clean_phone = contact.phone.lstrip('+')
-    
+    n_font_file = getattr(active_template, 'name_font', 'Montserrat-ExtraBold.ttf')
+    a_font_file = getattr(active_template, 'address_font', 'Montserrat-Medium.ttf')
+    p_font_file = getattr(active_template, 'phone_font', 'Montserrat-SemiBold.ttf')
+    p_font_size = getattr(active_template, 'phone_font_size', max(12, int(active_template.font_size * 0.75)))
+    a_font_size = getattr(active_template, 'address_font_size', max(12, int(active_template.font_size * 0.75)))
+
     with active_template.base_image.open('rb') as f:
-        img = Image.open(f).convert("RGB")
-        draw = ImageDraw.Draw(img)
-        
-        def get_specific_font(font_filename, size):
-            from django.conf import settings
-            import os
-            
-            crm_dir = os.path.dirname(os.path.abspath(__file__))
-            fonts_dir = os.path.join(crm_dir, 'fonts')
-            
-            name_map = {
-                'franklin gothic medium cond': 'framdcn.ttf',
-                'framdcn': 'framdcn.ttf',
-                'framdcn.ttf': 'framdcn.ttf',
-                'calibri': 'calibri.ttf',
-                'calibri.ttf': 'calibri.ttf',
-                'microsoft uighur': 'msuighur.ttf',
-                'msuighur': 'msuighur.ttf',
-                'msuighur.ttf': 'msuighur.ttf',
-                'sitla heading semi bold': 'SitkaVF.ttf',
-                'sitka heading': 'SitkaVF.ttf',
-                'sitkavf': 'SitkaVF.ttf',
-                'sitkavf.ttf': 'SitkaVF.ttf',
-                'sylfaen': 'sylfaen.ttf',
-                'sylfaen.ttf': 'sylfaen.ttf',
-            }
-            clean_key = (font_filename or '').strip().lower()
-            resolved_file = name_map.get(clean_key, font_filename)
-            
-            font_paths = [
-                os.path.join(fonts_dir, resolved_file),
-                os.path.join(settings.BASE_DIR, 'CRM', 'fonts', resolved_file),
-                os.path.join(fonts_dir, font_filename),
-                os.path.join(settings.BASE_DIR, 'CRM', 'fonts', font_filename),
-                resolved_file,
-                font_filename,
-                os.path.join(r"C:\Windows\Fonts", resolved_file),
-            ]
-            
-            font_paths.append(os.path.join(fonts_dir, 'framdcn.ttf'))
-            
-            for path in font_paths:
-                try:
-                    loaded_font = ImageFont.truetype(path, size)
-                    # print(f"[AVANTIKA PIL FONT] Requested='{font_filename}' (size={size}) -> Loaded='{path}' | FontName={loaded_font.getname()}", flush=True)
-                    return loaded_font
-                except IOError as io_err:
-                    continue
-            # print(f"[AVANTIKA PIL FONT ERROR] Could not load any font for '{font_filename}'! Using default!", flush=True)
-            return ImageFont.load_default()
-            
-        n_font_file = getattr(active_template, 'name_font', 'Montserrat-ExtraBold.ttf')
-        a_font_file = getattr(active_template, 'address_font', 'Montserrat-Medium.ttf')
-        p_font_file = getattr(active_template, 'phone_font', 'Montserrat-SemiBold.ttf')
-        
-        name_font = get_specific_font(n_font_file, active_template.font_size)
-        
-        # Fallback to calculated defaults if DB doesn't have the new fields yet
-        p_font_size = getattr(active_template, 'phone_font_size', max(12, int(active_template.font_size * 0.75)))
-        a_font_size = getattr(active_template, 'address_font_size', max(12, int(active_template.font_size * 0.75)))
-        
-        phone_font = get_specific_font(p_font_file, p_font_size)
-        address_font = get_specific_font(a_font_file, a_font_size)
-        
-        display_name = contact.name.strip()
-        
-        draw.text((active_template.name_x, active_template.name_y), display_name, fill=active_template.text_color, font=name_font, anchor="mt")
-        
-        name_bbox = draw.textbbox((active_template.name_x, active_template.name_y), display_name, font=name_font, anchor="mt")
-        next_y = name_bbox[3] + 12
-        
-        address = getattr(contact, "address", "")
-        if address:
-            draw.text((active_template.name_x, next_y), address.strip(), fill=active_template.text_color, font=address_font, anchor="mt")
-            address_bbox = draw.textbbox((active_template.name_x, next_y), address.strip(), font=address_font, anchor="mt")
-            next_y = address_bbox[3] + 12
-            
-        if len(clean_phone) == 10:
-            formatted_phone = f"+91 {clean_phone}"
-        elif len(clean_phone) == 12 and clean_phone.startswith("91"):
-            formatted_phone = f"+91 {clean_phone[2:]}"
-        else:
-            formatted_phone = clean_phone
-            
-        draw.text((active_template.name_x, next_y), formatted_phone, fill=active_template.text_color, font=phone_font, anchor="mt")
-        
-        buffer = BytesIO()
-        img.save(buffer, format="JPEG")
-        
-        import time
-        timestamp = int(time.time())
-        generated_filename = f"avantika/generated/gen_{clean_phone}_{timestamp}.jpg"
-        
-        # We don't necessarily need to delete the exact old one since the timestamp is unique now,
-        # but if we wanted to clean up we could list and delete old files. 
-        # For now, just save the new one to avoid Meta cache.
-        default_storage.save(generated_filename, ContentFile(buffer.getvalue()))
-        
-        file_url = default_storage.url(generated_filename)
-        
-        if file_url.startswith('/'):
-            domain = getattr(settings, "DOMAIN_URL", "https://whatsappcrmsaas-emdke9dnb4f8bne6.centralindia-01.azurewebsites.net").rstrip('/')
-            image_url = f"{domain}{file_url}"
-        else:
-            image_url = file_url
-        # print(f"[AVANTIKA GENERATED IMAGE] Saved='{generated_filename}' | file_url='{file_url}' | Final WhatsApp image_url='{image_url}'", flush=True)
-            
+        jpeg_bytes = render_avantika_image_bytes(
+            base_image_file=f,
+            name=contact.name,
+            phone=contact.phone,
+            address=getattr(contact, "address", ""),
+            name_x=active_template.name_x,
+            name_y=active_template.name_y,
+            font_size=active_template.font_size,
+            address_font_size=a_font_size,
+            phone_font_size=p_font_size,
+            text_color=active_template.text_color,
+            name_font=n_font_file,
+            address_font=a_font_file,
+            phone_font=p_font_file,
+        )
+
+    timestamp = int(time.time())
+    generated_filename = f"avantika/generated/gen_{clean_phone}_{timestamp}.jpg"
+    default_storage.save(generated_filename, ContentFile(jpeg_bytes))
+    file_url = default_storage.url(generated_filename)
+
+    if file_url.startswith('/'):
+        domain = getattr(settings, "DOMAIN_URL", "https://whatsappcrmsaas-emdke9dnb4f8bne6.centralindia-01.azurewebsites.net").rstrip('/')
+        image_url = f"{domain}{file_url}"
+    else:
+        image_url = file_url
+
     return image_url
