@@ -878,11 +878,26 @@ class WhatsAppWebhookView(APIView):
                             handle_amritcement_message(msg)
                         elif jaivik_phone_id and phone_number_id == jaivik_phone_id:
                             logger.info("[Webhook] Routing message to Jaivik (Avantika) Bot")
-                            raw_phone = msg.get("from", "").strip()
-                            if not raw_phone.startswith("+"):
-                                raw_phone = f"+{raw_phone}"
+                            raw_phone = _normalize_e164_phone(msg.get("from", ""))
                             text = _extract_text_for_routing(msg) or ""
-                            _handle_avantika_bot(raw_phone, text, phone_number_id)
+                            msg_type = msg.get("type", "text")
+                            if not text and msg_type != "text":
+                                text = f"[{msg_type.upper()}]"
+                            client_acc = client if client else ClientAccount.objects.filter(phone_number_id=phone_number_id).first()
+                            client_name = contacts[0].get("profile", {}).get("name", "") if contacts else ""
+                            db_msg = save_message(
+                                phone=raw_phone,
+                                content=text,
+                                reply_of=None,
+                                client_name=client_name,
+                                client_obj=client_acc,
+                                phone_number_id=phone_number_id,
+                            )
+                            if db_msg:
+                                db_msg.message_type = msg_type
+                                db_msg.meta_message_id = msg.get("id", "")
+                                db_msg.save(update_fields=["message_type", "meta_message_id"])
+                            _handle_avantika_bot(raw_phone, text, phone_number_id, inbound_msg_id=db_msg.id if db_msg else None, client_name=client_name)
                         elif acva_phone_id and phone_number_id == acva_phone_id:
                             print(f"========== WEBHOOK MATCHED ACVA PHONE ID: {acva_phone_id} ==========")
                             logger.info("[Webhook] Routing message to ACVA Bot")
