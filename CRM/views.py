@@ -3554,8 +3554,8 @@ def avantika_history_api(request):
             raw_counts[st] += row['c']
 
     read_count = raw_counts["read"]
-    delivered_count = raw_counts["delivered"] + read_count
-    sent_count = raw_counts["sent"] + delivered_count
+    delivered_count = raw_counts["delivered"]
+    sent_count = raw_counts["sent"]
     failed_count = raw_counts["failed"]
 
     report = {
