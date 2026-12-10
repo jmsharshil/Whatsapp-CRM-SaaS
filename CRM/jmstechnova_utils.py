@@ -8,11 +8,11 @@ logger = logging.getLogger(__name__)
 JMSTECHNOVA_PHONE_NUMBER_ID = "1472208769305154"
 META_SEND_URL = "https://graph.facebook.com/v22.0/{phone_id}/messages"
 
-def _meta_post_jmstechnova(payload: dict) -> bool:
+def _meta_post_jmstechnova(payload: dict):
     phone_id = JMSTECHNOVA_PHONE_NUMBER_ID
     if not phone_id:
         logger.error("[jmstechnova] JMSTECHNOVA_PHONE_NUMBER_ID is not set")
-        return False
+        return None
         
     from CRM.models import ClientAccount, WABAAccount
     client_acc = ClientAccount.objects.filter(phone_number_id=phone_id).first()
@@ -23,7 +23,7 @@ def _meta_post_jmstechnova(payload: dict) -> bool:
 
     if not token:
         logger.error("[jmstechnova] No access token found in database for phone_id=%s. Please reconnect via Embedded Signup.", phone_id)
-        return False
+        return None
 
     url = META_SEND_URL.format(phone_id=phone_id)
     
@@ -36,14 +36,18 @@ def _meta_post_jmstechnova(payload: dict) -> bool:
         r = requests.post(url, json=payload, headers=headers, timeout=10)
         if r.status_code not in (200, 201):
             logger.error("[jmstechnova] Meta API error: %s - %s", r.status_code, r.text)
-            return False
+            return None
         logger.info("[jmstechnova] Meta API success: %s", r.text)
+        data = r.json()
+        messages = data.get("messages") or []
+        if messages and isinstance(messages, list) and messages[0].get("id"):
+            return messages[0]["id"]
         return True
     except Exception as e:
         logger.error("[jmstechnova] Error sending message to Meta API: %s", e)
-        return False
+        return None
 
-def send_jmstechnova_text(to: str, text: str) -> bool:
+def send_jmstechnova_text(to: str, text: str):
     return _meta_post_jmstechnova({
         "messaging_product": "whatsapp",
         "recipient_type": "individual",

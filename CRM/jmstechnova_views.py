@@ -180,15 +180,17 @@ def handle_jmstechnova_message(msg: dict, contact: dict = None):
         if msg_type in ("text", "interactive", "button") and display_body:
             reply_text = get_jmstechnova_agent_reply(display_body, conversation=conv_obj)
             if reply_text:
-                sent_ok = send_jmstechnova_text(number, reply_text)
+                send_res = send_jmstechnova_text(number, reply_text)
+                out_meta_id = send_res if isinstance(send_res, str) else None
                 Message.objects.create(
                     conversation=conv_obj,
                     client=client_account_obj,
                     customer=customer_obj,
+                    meta_message_id=out_meta_id,
                     direction="outbound",
                     message_type="text",
                     content=reply_text,
-                    status="sent" if sent_ok else "failed",
+                    status="sent" if send_res else "failed",
                 )
     except Exception as e:
         logger.exception("[JMSTECHNOVA] Error handling message: %s", e)
