@@ -10,13 +10,13 @@ from django.core.files.base import ContentFile
 ENGINEER_STATE_GROUPS = [
     {
         "name": "AKASH BHATT",
-        "phone": "917874566064",  # Prod: 919998845939
+        "phone": "919998845939",
         "email": "service14@icemakeindia.com",
         "states": ["gujarat", "dadra & nagar haveli", "daman", "diu"],
     },
     {
         "name": "BULBUL HUSSAIN",
-        "phone": "917874566064",  # Prod: 919898600886
+        "phone": "919898600886",
         "email": "service24@icemakeindia.com",
         "states": [
             "arunachal pradesh", "assam", "manipur", "meghalaya", "mizoram",
@@ -25,13 +25,13 @@ ENGINEER_STATE_GROUPS = [
     },
     {
         "name": "BULBUL HUSSAIN",
-        "phone": "917874566064",  # Prod: 919998701210
+        "phone": "919998701210",
         "email": "service24@icemakeindia.com",
         "states": ["bihar", "jharkhand", "odisha"],
     },
     {
         "name": "DEEPAK KUMAR",
-        "phone": "918733004773",  # Prod: 919998832334
+        "phone": "919998832334",
         "email": "deepak.kumar@icemakeindia.com",
         "states": [
             "delhi ncr", "haryana", "himachal pradesh",
@@ -40,43 +40,43 @@ ENGINEER_STATE_GROUPS = [
     },
     {
         "name": "DEVARAJA.N",
-        "phone": "919104142402",  # Prod: 919512010609
+        "phone": "919512010609",
         "email": "devraja@icemakeindia.com",
         "states": ["andhra pradesh", "karnataka", "telangana"],
     },
     {
         "name": "GEO MATHEW",
-        "phone": "919104142402",  # Prod: 919998857497
+        "phone": "919998857497",
         "email": "geo.mathew@icemakeindia.com",
         "states": ["kerala"],
     },
     {
         "name": "NARENDRAN",
-        "phone": "919104142402",  # Prod: 919998082489
+        "phone": "919998082489",
         "email": "service32@icemakeindia.com",
         "states": ["tamil nadu"],
     },
     {
         "name": "SMITESH SUDHAKAR KULKARNI",
-        "phone": "919913381306",  # Prod: 919898600562
+        "phone": "919898600562",
         "email": "service23@icemakeindia.com",
         "states": ["chhattisgarh", "maharashtra"],
     },
     {
         "name": "SANJAY SUBHASH WALEKAR",
-        "phone": "919913381306",  # Prod: 919998700914
+        "phone": "919998700914",
         "email": "service22@icemakeindia.com",
         "states": ["goa"],
     },
     {
         "name": "GOVIND SHARMA",
-        "phone": "918733004773",  # Prod: 919998701159
+        "phone": "919998701159",
         "email": "service25@icemakeindia.com",
         "states": ["rajasthan"],
     },
     {
         "name": "NITISH OJHA",
-        "phone": "918733004773",  # Prod: 919998700627
+        "phone": "919998700627",
         "email": "nitish.ojha@icemakeindia.com",
         "states": ["madhya pradesh"],
     },
