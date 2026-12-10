@@ -3063,7 +3063,12 @@ def avantika_preview_view(request):
     phone_font = (request.POST.get("phone_font") or (getattr(active_template, "phone_font", "framdcn.ttf") if active_template else "framdcn.ttf")).strip()
 
     sample_name = (request.POST.get("sample_name") or request.POST.get("name") or "Sample Name").strip()
-    sample_address = (request.POST.get("sample_address") or request.POST.get("address") or "Sample Address, City").strip()
+    if "sample_address" in request.POST:
+        sample_address = (request.POST.get("sample_address") or "").strip()
+    elif "address" in request.POST:
+        sample_address = (request.POST.get("address") or "").strip()
+    else:
+        sample_address = ""
     sample_phone = (request.POST.get("sample_phone") or request.POST.get("phone") or "9876543210").strip()
 
     try:
