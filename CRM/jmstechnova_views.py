@@ -10,7 +10,8 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 
 from CRM.models import Customer, Conversation, Message, ClientAccount
-from .jmstechnova_utils import JMSTECHNOVA_PHONE_NUMBER_ID
+from .jmstechnova_utils import JMSTECHNOVA_PHONE_NUMBER_ID, send_jmstechnova_text
+from .jmstechnova_agent import get_jmstechnova_agent_reply
 
 logger = logging.getLogger(__name__)
 
@@ -174,5 +175,20 @@ def handle_jmstechnova_message(msg: dict, contact: dict = None):
             content=display_body,
             status='delivered'
         )
+
+        # Activate JMSTechNova Agent for text / interactive / button messages
+        if msg_type in ("text", "interactive", "button") and display_body:
+            reply_text = get_jmstechnova_agent_reply(display_body, conversation=conv_obj)
+            if reply_text:
+                sent_ok = send_jmstechnova_text(number, reply_text)
+                Message.objects.create(
+                    conversation=conv_obj,
+                    client=client_account_obj,
+                    customer=customer_obj,
+                    direction="outbound",
+                    message_type="text",
+                    content=reply_text,
+                    status="sent" if sent_ok else "failed",
+                )
     except Exception as e:
         logger.exception("[JMSTECHNOVA] Error handling message: %s", e)
