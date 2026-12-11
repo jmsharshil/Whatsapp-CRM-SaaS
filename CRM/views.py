@@ -3070,10 +3070,11 @@ def avantika_preview_view(request):
     else:
         sample_address = ""
     sample_phone = (request.POST.get("sample_phone") or request.POST.get("phone") or "9876543210").strip()
+    text_only = str(request.POST.get("text_only", "")).strip().lower() == "true"
 
     try:
         if uploaded_image:
-            jpeg_bytes = render_avantika_image_bytes(
+            img_bytes = render_avantika_image_bytes(
                 base_image_file=uploaded_image,
                 name=sample_name,
                 phone=sample_phone,
@@ -3087,10 +3088,11 @@ def avantika_preview_view(request):
                 name_font=name_font,
                 address_font=address_font,
                 phone_font=phone_font,
+                text_only=text_only,
             )
         else:
             with active_template.base_image.open("rb") as f:
-                jpeg_bytes = render_avantika_image_bytes(
+                img_bytes = render_avantika_image_bytes(
                     base_image_file=f,
                     name=sample_name,
                     phone=sample_phone,
@@ -3104,11 +3106,13 @@ def avantika_preview_view(request):
                     name_font=name_font,
                     address_font=address_font,
                     phone_font=phone_font,
+                    text_only=text_only,
                 )
     except Exception as e:
         return JsonResponse({"error": f"Failed to render preview: {str(e)}"}, status=500)
 
-    response = HttpResponse(jpeg_bytes, content_type="image/jpeg")
+    content_type = "image/png" if text_only else "image/jpeg"
+    response = HttpResponse(img_bytes, content_type=content_type)
     response["Cache-Control"] = "no-store"
     return response
 

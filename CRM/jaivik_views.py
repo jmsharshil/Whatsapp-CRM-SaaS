@@ -161,14 +161,20 @@ def render_avantika_image_bytes(
     name_font: str = "framdcn.ttf",
     address_font: str = "framdcn.ttf",
     phone_font: str = "framdcn.ttf",
+    text_only: bool = False,
 ) -> bytes:
-    """Render personalized Avantika JPEG image in-memory using PIL (pixel-identical for preview & campaign)."""
+    """Render personalized Avantika image in-memory using PIL (JPEG full image or transparent PNG text layer)."""
     from PIL import Image, ImageDraw, ImageFont
     from io import BytesIO
 
     clean_phone = (phone or "").strip().lstrip('+')
 
-    img = Image.open(base_image_file).convert("RGB")
+    if text_only:
+        with Image.open(base_image_file) as base_img:
+            canvas_size = base_img.size
+        img = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
+    else:
+        img = Image.open(base_image_file).convert("RGB")
     draw = ImageDraw.Draw(img)
 
     def get_specific_font(font_filename, size):
@@ -241,7 +247,7 @@ def render_avantika_image_bytes(
         draw.text((int(name_x), next_y), formatted_phone, fill=text_color, font=loaded_phone_font, anchor="mt")
 
     buffer = BytesIO()
-    img.save(buffer, format="JPEG")
+    img.save(buffer, format="PNG" if text_only else "JPEG")
     return buffer.getvalue()
 
 
