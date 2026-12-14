@@ -2769,7 +2769,16 @@ class TechProviderAuditLogListView(APIView):
             if str(client_id).lower() == "unassigned":
                 qs = qs.filter(client__isnull=True)
             elif str(client_id).isdigit():
-                qs = qs.filter(client_id=int(client_id))
+                cid = int(client_id)
+                from CRM.models import ClientAccount
+                client_name = ClientAccount.objects.filter(pk=cid).values_list("name", flat=True).first()
+                if client_name:
+                    qs = qs.filter(
+                        Q(client_id=cid)
+                        | (Q(client__isnull=True) & Q(tech_provider__name__iexact=client_name))
+                    )
+                else:
+                    qs = qs.filter(client_id=cid)
 
         category = (request.query_params.get("category") or "").strip()
         if category:
@@ -2798,13 +2807,21 @@ class TechProviderAuditLogListView(APIView):
                 search_q |= Q(status_code=int(search))
             qs = qs.filter(search_q)
 
+        from django.utils.dateparse import parse_date
+
         date_from = (request.query_params.get("date_from") or "").strip()
         if date_from:
-            qs = qs.filter(created_at__date__gte=date_from)
+            parsed_from = parse_date(date_from)
+            if not parsed_from:
+                return Response({"error": "Invalid date_from format. Use YYYY-MM-DD."}, status=400)
+            qs = qs.filter(created_at__date__gte=parsed_from)
 
         date_to = (request.query_params.get("date_to") or "").strip()
         if date_to:
-            qs = qs.filter(created_at__date__lte=date_to)
+            parsed_to = parse_date(date_to)
+            if not parsed_to:
+                return Response({"error": "Invalid date_to format. Use YYYY-MM-DD."}, status=400)
+            qs = qs.filter(created_at__date__lte=parsed_to)
 
         # Client-wise summary counts for sidebar/filter dropdown
         client_summary_rows = (
