@@ -2759,9 +2759,8 @@ class TechProviderAuditLogListView(APIView):
 
         qs = (
             AuditLog.objects
-            .select_related("client", "actor")
-            .filter(Q(tech_provider=org) | Q(client__tech_provider=org))
-            .distinct()
+            .select_related("client", "tech_provider", "actor")
+            .all()
         )
 
         # Client filter (path pk takes priority over query param)
@@ -2791,6 +2790,7 @@ class TechProviderAuditLogListView(APIView):
                 | Q(path__icontains=search)
                 | Q(action__icontains=search)
                 | Q(client__name__icontains=search)
+                | Q(tech_provider__name__icontains=search)
                 | Q(ip_address__icontains=search)
                 | Q(device__icontains=search)
             )
@@ -2836,11 +2836,18 @@ class TechProviderAuditLogListView(APIView):
         logs = qs[offset : offset + page_size]
 
         def _serialize(log):
+            display_name = (
+                log.client.name
+                if log.client
+                else (log.tech_provider.name if log.tech_provider else "TechProvider / Unassigned")
+            )
             return {
                 "id": log.id,
                 "client_id": log.client_id,
-                "client_name": log.client.name if log.client else "TechProvider / Unassigned",
+                "client_name": display_name,
                 "client_phone_number_id": log.client.phone_number_id if log.client else None,
+                "organization_id": log.tech_provider_id,
+                "organization_name": log.tech_provider.name if log.tech_provider else None,
                 "actor_id": log.actor_id,
                 "actor_email": log.actor_email,
                 "action": log.action,
