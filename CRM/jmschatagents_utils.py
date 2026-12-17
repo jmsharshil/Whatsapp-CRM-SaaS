@@ -266,9 +266,9 @@ def send_url_button(to: str, body_text: str, button_text: str, url: str):
     return SEND_QUEUE.enqueue(payload)
 
 
-def send_buttons(to: str, body_text: str, buttons: list, header_image_url: str = None):
+def send_buttons(to: str, body_text: str, buttons: list, header_image_url: str = None, header_image_id: str = None):
     """
-    Send WhatsApp interactive reply buttons (max 3). Optionally include an image header.
+    Send WhatsApp interactive reply buttons (max 3). Optionally include an image header (by URL or media_id).
 
     buttons = [
         {"id": "1", "title": "English"},
@@ -295,7 +295,12 @@ def send_buttons(to: str, body_text: str, buttons: list, header_image_url: str =
         },
     }
     
-    if header_image_url:
+    if header_image_id:
+        interactive["header"] = {
+            "type": "image",
+            "image": {"id": header_image_id}
+        }
+    elif header_image_url:
         interactive["header"] = {
             "type": "image",
             "image": {"link": header_image_url}

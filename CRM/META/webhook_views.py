@@ -55,11 +55,13 @@ from CRM.jmschatagents_views import (
     shopify_sessions,
     hotel_sessions,
     mody_sessions,
+    lk_sessions,
     # Constants
     INDUSTRY_TRIGGERS,
     SHOPIFY_BOT_TRIGGER,
     HOTEL_BOT_TRIGGER,
     MODY_BOT_TRIGGER,
+    LK_BOT_TRIGGER,
     FAREWELL_KEYWORDS,
     WA_BOT_TRIGGER,
     MF_BOT_TRIGGER,
@@ -73,6 +75,7 @@ from CRM.jmschatagents_views import (
     _handle_shopify_bot,
     _handle_hotel_bot,
     _handle_mody_bot,
+    _handle_lk_bot,
     # Session key helper
     _sess_key,
     # DB helper
@@ -345,6 +348,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
     shopify_sess = shopify_sessions.get(raw_phone)
     hotel_sess = hotel_sessions.get(raw_phone)
     mody_sess = mody_sessions.get(raw_phone)
+    lk_sess = lk_sessions.get(raw_phone)
     jms_sess = jms_sessions.get(raw_phone)
 
     # ── Route decision ────────────────────────────────────────────────────
@@ -356,6 +360,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
     go_shopify = False
     go_hotel = False
     go_mody = False
+    go_lk = False
     go_navratri = False
     skip_all = False
     farewell_reply_text = None
@@ -379,6 +384,8 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             hotel_sessions.delete(raw_phone)
         if keep_bot != "mody":
             mody_sessions.delete(raw_phone)
+        if keep_bot != "lk":
+            lk_sessions.delete(raw_phone)
         if keep_bot != "jms":
             jms_sessions.delete(raw_phone)
 
@@ -404,6 +411,9 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
     elif text_lower == MODY_BOT_TRIGGER:
         go_mody = True
         _clear_other_sessions("mody")
+    elif text_lower == LK_BOT_TRIGGER:
+        go_lk = True
+        _clear_other_sessions("lk")
     elif text_lower == "jms":
         go_jms = True
         _clear_other_sessions("jms")
@@ -435,6 +445,8 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             go_hotel = True
         elif mody_sess and mody_sess.get("stage"):
             go_mody = True
+        elif lk_sess and lk_sess.get("stage"):
+            go_lk = True
         elif jms_sess and jms_sess.get("stage", "idle") != "idle":
             go_jms = True
         else:
@@ -622,6 +634,14 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _handle_mody_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, raw_msg=msg, client_name=client_name)
         except Exception as e:
             logger.exception("Mody Toyota bot error: %s", e)
+            _send_bot_error_fallback()
+
+    elif go_lk:
+        logger.info("[Webhook/JMS] → LK BOT for %s", raw_phone)
+        try:
+            _handle_lk_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, raw_msg=msg)
+        except Exception as e:
+            logger.exception("LK bot error: %s", e)
             _send_bot_error_fallback()
             
     elif go_jms:
