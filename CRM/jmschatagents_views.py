@@ -2176,6 +2176,7 @@ def _make_sse_response(process_func, session_id: str, message: str):
     return response
 
 
+
 def _stream_view(process_func):
     @csrf_exempt
     def view(request):
