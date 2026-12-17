@@ -1273,7 +1273,7 @@ class TemplateListCreateView(APIView):
         if err:
             return Response(err, status=400)
 
-        templates = Template.objects.filter(organization=org).order_by("-created_at")
+        templates = Template.objects.filter(organization=org).order_by("-updated_at", "-created_at", "-id")
 
         # optional filter by status
         status_filter = (request.query_params.get("status") or "").strip().upper()
