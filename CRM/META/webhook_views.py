@@ -358,6 +358,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
     go_mody = False
     go_navratri = False
     skip_all = False
+    farewell_reply_text = None
 
     def _clear_other_sessions(keep_bot):
         if keep_bot != "industry":
@@ -412,11 +413,11 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             ind_sess["active_bot"] = None
             ind_sess["chat_history"] = []
             ind_sessions.set(_sess_key(raw_phone), ind_sess, timeout=IND_SESSION_TTL)
-            _send(
-                raw_phone,
+            farewell_reply_text = (
                 f"Thank you for using Technova AI! 😊\n\n"
-                f"Send *{BOT_TRIGGER_KEYWORD}* anytime to start again.",
+                f"Send *{BOT_TRIGGER_KEYWORD}* anytime to start again."
             )
+            _send(raw_phone, farewell_reply_text)
         skip_all = True
     else:
         # 2. Active Sessions (Fallback)
@@ -449,10 +450,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             else:
                 go_jms = True
 
-    if skip_all:
-        return
-
-    # ── ALWAYS Save Inbound Message ───────────────────────────────────────────
+    # ── ALWAYS Save Inbound Message (even for farewell / skip_all) ────────────
     contacts = value.get("contacts", [])
     client_name = (
         contacts[0].get("profile", {}).get("name", "")
@@ -467,6 +465,11 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
         phone_number_id=phone_number_id,
     )
     inbound_msg_id = db_msg.id if db_msg else None
+
+    if skip_all:
+        if farewell_reply_text and inbound_msg_id:
+            _save_reply(inbound_msg_id, farewell_reply_text)
+        return
 
     def _send_bot_error_fallback():
         try:

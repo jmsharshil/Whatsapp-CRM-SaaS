@@ -1806,7 +1806,27 @@ def _route_message(phone: str, user_text: str, sess: dict, msg_id: int | None):
                 )
                 ind_reply_and_record(phone, greeting, msg_id)
         else:
-            ind_reply_and_record(phone, _build_menu(sess.get("lang", "en")), msg_id)
+            send_list(
+                phone,
+                "🤖 *Welcome to Technova AI!*\n\n✨ Select an AI Assistant",
+                "🚀 Open Menu",
+                [{
+                    "title": "🤖 AI Assistants",
+                    "rows": [
+                        {"id": "1",    "title": "✈️ Travel"},
+                        {"id": "2",    "title": "🛡️ Insurance"},
+                        {"id": "3",    "title": "🏥 Healthcare"},
+                        {"id": "4",    "title": "📚 Education"},
+                        {"id": "5",    "title": "🏠 Real Estate"},
+                        {"id": "6",    "title": "🍽️ Hospitality"},
+                        {"id": "7",    "title": "💼 Business"},
+                        {"id": "8",    "title": "🤝 Recruitment"},
+                        {"id": "9",    "title": "💬 Customer Service"},
+                        {"id": "more", "title": "✨ More Options"},
+                    ],
+                }],
+            )
+            _save_reply(msg_id, "🤖 AI Assistant menu sent")
         return
 
     # ── 3.5 Sub-Menu ──────────────────────────────────────────────────────────
@@ -1960,7 +1980,27 @@ def _route_message(phone: str, user_text: str, sess: dict, msg_id: int | None):
         if not entry:
             sess["stage"] = "menu"
             ind_save_session(sess)
-            ind_reply_and_record(phone, _build_menu(sess.get("lang", "en")), msg_id)
+            send_list(
+                phone,
+                "🤖 *Welcome to Technova AI!*\n\n✨ Select an AI Assistant",
+                "🚀 Open Menu",
+                [{
+                    "title": "🤖 AI Assistants",
+                    "rows": [
+                        {"id": "1",    "title": "✈️ Travel"},
+                        {"id": "2",    "title": "🛡️ Insurance"},
+                        {"id": "3",    "title": "🏥 Healthcare"},
+                        {"id": "4",    "title": "📚 Education"},
+                        {"id": "5",    "title": "🏠 Real Estate"},
+                        {"id": "6",    "title": "🍽️ Hospitality"},
+                        {"id": "7",    "title": "💼 Business"},
+                        {"id": "8",    "title": "🤝 Recruitment"},
+                        {"id": "9",    "title": "💬 Customer Service"},
+                        {"id": "more", "title": "✨ More Options"},
+                    ],
+                }],
+            )
+            _save_reply(msg_id, "🤖 AI Assistant menu sent")
             return
 
         _, (_, label, ask_fn) = entry

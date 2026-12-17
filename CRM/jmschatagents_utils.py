@@ -90,8 +90,25 @@ class MetaSendQueue:
                 status = r.status_code
 
                 if status < 300:
+                    wamid = None
+                    try:
+                        resp_json = r.json()
+                        msgs = resp_json.get("messages") or []
+                        if msgs and isinstance(msgs[0], dict):
+                            wamid = msgs[0].get("id")
+                    except Exception:
+                        pass
+
+                    if wamid:
+                        self._attach_meta_message_id(
+                            to_phone=clean.get("to", ""),
+                            wamid=wamid,
+                            db_message_id=payload.get("_db_message_id"),
+                        )
+
                     logger.info(
-                        "✅ Message sent to %s (attempt %d).", clean.get("to"), attempt
+                        "✅ Message sent to %s (attempt %d, wamid=%s).",
+                        clean.get("to"), attempt, wamid,
                     )
                     if self.pause_after_success:
                         time.sleep(self.pause_after_success)
@@ -133,6 +150,47 @@ class MetaSendQueue:
         logger.error(
             "❌ Giving up after %d attempts for %s", max_attempts, clean.get("to")
         )
+
+    @staticmethod
+    def _attach_meta_message_id(to_phone: str, wamid: str, db_message_id: int = None):
+        """
+        Save Meta's returned wamid on the outbound CRM Message row so incoming
+        delivered/read status webhooks can update the message status.
+        """
+        if not wamid:
+            return
+        try:
+            from datetime import timedelta
+            from django.db.models import Q
+            from django.utils import timezone
+            from CRM.models import Message
+
+            if db_message_id:
+                updated = Message.objects.filter(id=db_message_id).update(meta_message_id=wamid)
+                if updated:
+                    return
+
+            if not to_phone:
+                return
+            no_plus = str(to_phone).strip().lstrip("+")
+            variants = [no_plus, f"+{no_plus}"]
+            cutoff = timezone.now() - timedelta(seconds=60)
+
+            msg_obj = (
+                Message.objects.filter(
+                    customer__phone__in=variants,
+                    direction="outbound",
+                    timestamp__gte=cutoff,
+                )
+                .filter(Q(meta_message_id__isnull=True) | Q(meta_message_id=""))
+                .order_by("id")
+                .first()
+            )
+            if msg_obj:
+                msg_obj.meta_message_id = wamid
+                msg_obj.save(update_fields=["meta_message_id"])
+        except Exception as e:
+            logger.warning("Failed to attach meta_message_id=%s for %s: %s", wamid, to_phone, e)
 
 
 # Global queue singleton — imported by all bot views

@@ -176,8 +176,10 @@ def handle_jmstechnova_message(msg: dict, contact: dict = None):
             status='delivered'
         )
 
-        # Activate JMSTechNova Agent for text / interactive / button messages
-        if msg_type in ("text", "interactive", "button") and display_body:
+        # JMSTechNova AI Bot is currently inactive (inbound messages are still saved in CRM).
+        # Set JMSTECHNOVA_BOT_ACTIVE = True to re-enable automated replies.
+        JMSTECHNOVA_BOT_ACTIVE = False
+        if JMSTECHNOVA_BOT_ACTIVE and msg_type in ("text", "interactive", "button") and display_body:
             reply_text = get_jmstechnova_agent_reply(display_body, conversation=conv_obj)
             if reply_text:
                 send_res = send_jmstechnova_text(number, reply_text)
