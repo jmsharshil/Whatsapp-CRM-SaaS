@@ -1276,9 +1276,24 @@ class TemplateListCreateView(APIView):
         templates = Template.objects.filter(organization=org).order_by("-created_at")
 
         # optional filter by status
-        status_filter = request.query_params.get("status")
-        if status_filter:
-            templates = templates.filter(status=status_filter.upper())
+        status_filter = (request.query_params.get("status") or "").strip().upper()
+        if status_filter and status_filter != "ALL":
+            templates = templates.filter(status=status_filter)
+
+        # optional filter by category
+        category_filter = (request.query_params.get("category") or "").strip().upper()
+        if category_filter and category_filter != "ALL":
+            templates = templates.filter(category=category_filter)
+
+        # optional search (name, body_text, header_text, template_id)
+        search_query = (request.query_params.get("search") or request.query_params.get("q") or "").strip()
+        if search_query:
+            templates = templates.filter(
+                Q(name__icontains=search_query)
+                | Q(body_text__icontains=search_query)
+                | Q(header_text__icontains=search_query)
+                | Q(template_id__icontains=search_query)
+            )
 
         # ── Pagination ────────────────────────────────────────────────────────
         try:
@@ -1796,19 +1811,30 @@ class TemplateSyncAllView(APIView):
         headers  = {"Authorization": f"Bearer {token}"}
         params   = {"fields": "id,name,status,category,language,components", "limit": 250}
 
-        try:
-            resp = requests.get(meta_url, headers=headers, params=params, timeout=20)
-            data = resp.json()
-        except requests.RequestException as exc:
-            return Response({"error": f"Meta API call failed: {exc}"}, status=502)
+        meta_templates = []
+        next_url = meta_url
+        next_params = params
+        max_pages = 50  # safety guard against infinite loops
+        pages_fetched = 0
 
-        if not resp.ok:
-            return Response(
-                {"error": data.get("error", {}).get("message", "Meta API error")},
-                status=400,
-            )
+        while next_url and pages_fetched < max_pages:
+            try:
+                resp = requests.get(next_url, headers=headers, params=next_params, timeout=20)
+                data = resp.json()
+            except requests.RequestException as exc:
+                return Response({"error": f"Meta API call failed: {exc}"}, status=502)
 
-        meta_templates = data.get("data", [])
+            if not resp.ok:
+                return Response(
+                    {"error": data.get("error", {}).get("message", "Meta API error")},
+                    status=400,
+                )
+
+            meta_templates.extend(data.get("data", []))
+            pages_fetched += 1
+            next_url = data.get("paging", {}).get("next")
+            next_params = None  # paging.next already contains query params
+
         updated = 0
         created = 0
         meta_template_ids = []
