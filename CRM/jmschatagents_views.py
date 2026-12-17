@@ -5613,14 +5613,9 @@ def _mody_confirm_service_booking(phone: str, session: dict, inbound_msg_id: int
 # LK TASK APPROVAL BOT (Trigger: "LK")
 # ═════════════════════════════════════════════════════════════════════════════
 
-KARIGAR_OWNER_PHONES = [
-    "917874566064",  # Pranjal
-]
-
 KARIGAR_DIRECTORY = {
     "Aayushi": "918733004773",
-    "Zeelsh":  "919664838362",
-    "Acva":    "919016728639",
+    "Pranjal": "917874566064",
 }
 
 KARIGAR_TEMPLATE_NAME = "karigar_task_assignment"
@@ -5629,19 +5624,6 @@ KARIGAR_TEMPLATE_LANG = "en"
 
 def _karigar_digits_only(phone: str) -> str:
     return re.sub(r"\D", "", str(phone or ""))
-
-
-def _is_karigar_owner(phone: str) -> bool:
-    incoming = _karigar_digits_only(phone)
-    if not incoming:
-        return False
-    for owner in KARIGAR_OWNER_PHONES:
-        owner_digits = _karigar_digits_only(owner)
-        if incoming == owner_digits or (
-            len(incoming) >= 10 and len(owner_digits) >= 10 and incoming[-10:] == owner_digits[-10:]
-        ):
-            return True
-    return False
 
 
 def _match_karigar_name(name: str):
