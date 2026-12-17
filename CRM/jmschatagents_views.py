@@ -5667,14 +5667,10 @@ def _handle_lk_bot(
     raw_msg: dict = None,
 ):
     """
-    Owner -> Approval Buttons -> Karigar Meta Template flow.
+    User -> Approval Buttons -> Karigar Meta Template flow.
     Triggered by 'LK' or while an active lk_sessions exists.
     """
     try:
-        if not _is_karigar_owner(phone):
-            logger.info("[LK BOT] Ignoring non-owner number: %s", phone)
-            return
-
         raw_msg = raw_msg or {}
         msg_type = raw_msg.get("type", "text")
         text_clean = (text or "").strip()
@@ -5688,32 +5684,88 @@ def _handle_lk_bot(
             if inbound_msg_id:
                 _save_reply(inbound_msg_id, msg_txt)
 
+        def _send_karigar_selector(intro_text: str):
+            karigar_names = list(KARIGAR_DIRECTORY.keys())
+            if len(karigar_names) <= 3:
+                buttons = [{"id": f"lk_karigar:{name}", "title": name[:20]} for name in karigar_names]
+                send_buttons(phone, intro_text, buttons)
+            else:
+                rows = [{"id": f"lk_karigar:{name}", "title": name[:24]} for name in karigar_names[:10]]
+                send_list(phone, intro_text, "Select Karigar", [{"title": "Registered Karigars", "rows": rows}])
+            if inbound_msg_id:
+                _save_reply(inbound_msg_id, f"[LK Karigar Selector Sent: {', '.join(karigar_names)}]")
+
+        def _send_approval_summary(matched_name: str):
+            session["karigar_name"] = matched_name
+            body_text = (
+                f"*Task Approval Summary*\n\n"
+                f"*Specification / Task:*\n{session.get('specification', '')}\n\n"
+                f"*Assigned Karigar:* {matched_name}\n\n"
+                f"Please confirm to dispatch this task to the karigar."
+            )
+            btn_res = send_buttons(
+                phone,
+                body_text,
+                [
+                    {"id": "karigar_approve", "title": "Approve"},
+                    {"id": "karigar_reject",  "title": "Reject"},
+                ],
+                header_image_id=session.get("media_id"),
+            )
+            if btn_res:
+                session["stage"] = "awaiting_approval"
+                lk_sessions.set(phone, session)
+                if inbound_msg_id:
+                    _save_reply(inbound_msg_id, f"[LK Approval Buttons Sent for {matched_name}]")
+            else:
+                _reply("Unable to generate the approval summary. Please select the *Karigar* again.")
+
         # 1. Explicit trigger ("lk") -> start fresh session
         if text_lower == LK_BOT_TRIGGER:
             lk_sessions.set(phone, {"stage": "awaiting_image"})
             _reply(
-                "👋 *LK Task Bot Activated!*\n\n"
-                "📸 Please send the *Design Image* to start a new task.\n"
-                "_(Type *cancel* anytime to reset.)_"
+                "*Welcome to LK Jewels — Order Assignment Desk*\n\n"
+                "Please share the *Design Image* to initiate a new karigar task.\n"
+                "_Reply *cancel* at any time to start over._"
             )
             return
 
         # 2. Cancel / Reset command
         if msg_type == "text" and text_lower in ("cancel", "reset", "stop"):
             lk_sessions.set(phone, {"stage": "awaiting_image"})
-            _reply("🔄 Flow reset. Please send a new *Image* to start.")
+            _reply("The current task has been cancelled. Please share a new *Design Image* to begin.")
             return
 
-        # 3. Interactive Button Reply (Approve / Reject)
+        # 3. Interactive Reply (Karigar Selection + Approve / Reject)
         if msg_type == "interactive":
             idata = raw_msg.get("interactive", {})
-            if idata.get("type") == "button_reply":
-                btn_id = idata.get("button_reply", {}).get("id", "")
+            itype = idata.get("type", "")
+            reply_id = ""
+            if itype == "button_reply":
+                reply_id = idata.get("button_reply", {}).get("id", "")
+            elif itype == "list_reply":
+                reply_id = idata.get("list_reply", {}).get("id", "")
+
+            if reply_id.startswith("lk_karigar:"):
+                if stage != "awaiting_karigar" or not session.get("media_id"):
+                    lk_sessions.set(phone, {"stage": "awaiting_image"})
+                    _reply("No active task found. Please share a *Design Image* to start a new task.")
+                    return
+                selected_name = reply_id.split("lk_karigar:", 1)[1].strip()
+                matched_name, karigar_phone = _match_karigar_name(selected_name)
+                if not karigar_phone:
+                    _send_karigar_selector("Invalid selection. Please select a *Karigar* below:")
+                    return
+                _send_approval_summary(matched_name)
+                return
+
+            if itype == "button_reply":
+                btn_id = reply_id
 
                 if btn_id == "karigar_approve":
                     if stage != "awaiting_approval" or not session.get("media_id"):
                         lk_sessions.set(phone, {"stage": "awaiting_image"})
-                        _reply("⚠️ No pending task found to approve. Please send an *Image* to start.")
+                        _reply("No pending task is awaiting approval. Please share a *Design Image* to create a new task.")
                         return
 
                     karigar_name = session.get("karigar_name", "")
@@ -5726,9 +5778,9 @@ def _handle_lk_bot(
                         session["stage"] = "awaiting_karigar"
                         lk_sessions.set(phone, session)
                         _reply(
-                            f"⚠️ Karigar '*{karigar_name}*' match nathi thayo.\n"
-                            f"Available Karigars: {available}\n\n"
-                            f"Please enter a valid *Karigar Name*:"
+                            f"Karigar *\"{karigar_name}\"* was not found in the directory.\n\n"
+                            f"*Registered Karigars:* {available}\n\n"
+                            f"Please reply with a valid *Karigar Name*."
                         )
                         return
 
@@ -5757,19 +5809,20 @@ def _handle_lk_bot(
                     if send_res:
                         lk_sessions.set(phone, {"stage": "awaiting_image"})
                         _reply(
-                            f"✅ Approved! Task has been sent to *{matched_name}* ({karigar_phone}).\n\n"
-                            f"📸 Send another *Image* for a new task."
+                            f"*Task Approved & Dispatched*\n\n"
+                            f"• *Karigar:* {matched_name} (+{karigar_phone})\n\n"
+                            f"Share another *Design Image* whenever you are ready to assign the next task."
                         )
                     else:
                         _reply(
-                            f"❌ Failed to send template to *{matched_name}* ({karigar_phone}). "
-                            f"Please check template `{KARIGAR_TEMPLATE_NAME}` in Meta and tap *Approve* again."
+                            f"Unable to dispatch the task to *{matched_name}* (+{karigar_phone}).\n"
+                            f"Please verify that the template `{KARIGAR_TEMPLATE_NAME}` is approved in Meta, then tap *Approve* again."
                         )
                     return
 
                 elif btn_id == "karigar_reject":
                     lk_sessions.set(phone, {"stage": "awaiting_image"})
-                    _reply("❌ Task rejected & cancelled. Send a new *Image* to start again.")
+                    _reply("Task has been rejected and discarded. Share a new *Design Image* to start again.")
                     return
 
         # 4. Image message (starts a new task anytime)
@@ -5779,7 +5832,7 @@ def _handle_lk_bot(
             caption = image_data.get("caption", "").strip()
 
             if not media_id:
-                _reply("⚠️ Could not read image. Please send the image again.")
+                _reply("Unable to process the image. Please share the *Design Image* again.")
                 return
 
             if caption:
@@ -5789,7 +5842,7 @@ def _handle_lk_bot(
                     "specification": caption,
                     "karigar_name": "",
                 })
-                _reply("✅ Image & Specification received!\nNow please send the *Karigar Name*:")
+                _send_karigar_selector("Design image and specifications received.\n\nPlease select the *Karigar*:")
             else:
                 lk_sessions.set(phone, {
                     "stage": "awaiting_specification",
@@ -5797,7 +5850,7 @@ def _handle_lk_bot(
                     "specification": "",
                     "karigar_name": "",
                 })
-                _reply("✅ Image received!\nPlease send the *Task / Specification* details:")
+                _reply("Design image received.\n\nPlease provide the *Task / Specification* details:")
             return
 
         # 5. Text messages based on stage
@@ -5806,48 +5859,34 @@ def _handle_lk_bot(
                 session["specification"] = text_clean
                 session["stage"] = "awaiting_karigar"
                 lk_sessions.set(phone, session)
-                _reply("✅ Specification saved!\nNow please send the *Karigar Name*:")
+                _send_karigar_selector("Specifications recorded.\n\nPlease select the *Karigar*:")
                 return
 
             if stage == "awaiting_karigar":
-                session["karigar_name"] = text_clean
-                body_text = (
-                    f"📋 *Task Approval Request*\n\n"
-                    f"🔧 *Task / Specification:*\n{session.get('specification', '')}\n\n"
-                    f"👷 *Karigar Name:* {text_clean}\n\n"
-                    f"Approve to send this task to the karigar."
-                )
-                btn_res = send_buttons(
-                    phone,
-                    body_text,
-                    [
-                        {"id": "karigar_approve", "title": "✅ Approve"},
-                        {"id": "karigar_reject",  "title": "❌ Reject"},
-                    ],
-                    header_image_id=session.get("media_id"),
-                )
-                if btn_res:
-                    session["stage"] = "awaiting_approval"
-                    lk_sessions.set(phone, session)
-                    if inbound_msg_id:
-                        _save_reply(inbound_msg_id, f"[LK Approval Buttons Sent for {text_clean}]")
-                else:
-                    _reply("❌ Could not send approval buttons. Please send the *Karigar Name* again.")
+                matched_name, karigar_phone = _match_karigar_name(text_clean)
+                if not karigar_phone:
+                    _send_karigar_selector(
+                        f"Karigar *\"{text_clean}\"* was not found in the directory.\n\n"
+                        f"Please select a registered *Karigar* below:"
+                    )
+                    return
+
+                _send_approval_summary(matched_name)
                 return
 
             if stage == "awaiting_approval":
-                _reply("👆 Please click *✅ Approve* or *❌ Reject* on the above message (or type *cancel* to reset).")
+                _reply("Please select *Approve* or *Reject* on the summary above, or reply *cancel* to start over.")
                 return
 
-            _reply("📸 Please send the *Image* first to start a new LK task.")
+            _reply("Please share a *Design Image* first to create a new task.")
             return
 
         # 6. Unsupported message types
-        _reply("⚠️ Only *Image* and *Text* messages are supported. Please send an *Image* to start (or type *cancel*).")
+        _reply("Only *Image* and *Text* messages are supported. Please share a *Design Image* to begin, or reply *cancel* to reset.")
 
     except Exception as e:
         logger.exception("[LK BOT] Error handling message for %s: %s", phone, e)
-        send_text(phone, "⚠️ Something went wrong. Please type *LK* to restart.")
+        send_text(phone, "An unexpected error occurred. Please reply *LK* to restart.")
 
 
 
