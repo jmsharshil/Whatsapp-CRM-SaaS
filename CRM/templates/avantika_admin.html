@@ -617,7 +617,7 @@
              STEP 1: DESIGN TEMPLATE
              ═════════════════════════════════════════════════════════════════ -->
         <section id="studioTab" class="tab-pane active">
-            <form action="/avantika-template/" method="POST" enctype="multipart/form-data">
+            <form action="/jaivik-template/" method="POST" enctype="multipart/form-data">
                 {% csrf_token %}
                 <input type="hidden" name="auth" value="{{ auth_token }}">
 
@@ -798,7 +798,7 @@
                     <h3 style="font-size: 1rem; color: var(--text-title); margin-bottom: 4px;">Upload Contacts CSV</h3>
                     <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 16px;">Columns: Phone, Name, Address</p>
 
-                    <form action="/avantika-upload-csv/" method="POST" enctype="multipart/form-data">
+                    <form action="/jaivik-upload-csv/" method="POST" enctype="multipart/form-data">
                         {% csrf_token %}
                         <input type="hidden" name="auth" value="{{ auth_token }}">
 
@@ -882,7 +882,7 @@
                 <p style="font-size: 0.78rem; color: var(--text-muted); margin-bottom: 16px;">Send the active template
                     to all uploaded contacts.</p>
 
-                <form action="/avantika-campaign/" method="POST" enctype="multipart/form-data"
+                <form action="/jaivik-campaign/" method="POST" enctype="multipart/form-data"
                     onsubmit="return handleCampaignSubmit(this);">
                     {% csrf_token %}
                     <input type="hidden" name="auth" value="{{ auth_token }}">
@@ -1055,8 +1055,8 @@
 
             if (updateState) {
                 try {
-                    sessionStorage.setItem('avantika_active_tab', tabId);
-                    sessionStorage.setItem('avantika_step_index', stepIndex);
+                    sessionStorage.setItem('jaivik_active_tab', tabId);
+                    sessionStorage.setItem('jaivik_step_index', stepIndex);
                     history.replaceState(null, null, '#' + tabId);
                 } catch (e) {}
             }
@@ -1072,7 +1072,7 @@
             const urlParams = new URLSearchParams(window.location.search);
             const queryStep = urlParams.get('step');
             const hashStep = window.location.hash ? window.location.hash.replace('#', '') : null;
-            const savedStep = sessionStorage.getItem('avantika_active_tab');
+            const savedStep = sessionStorage.getItem('jaivik_active_tab');
 
             const activeTab = queryStep || hashStep || savedStep;
             if (activeTab && stepTabMap[activeTab] !== undefined) {
@@ -1334,7 +1334,7 @@
                 btn.disabled = true;
             }
 
-            fetch(`/api/avantika/history/?auth={{ auth_token }}&page=${currentHistoryPage}&page_size=${pageSize}`)
+            fetch(`/api/jaivik/history/?auth={{ auth_token }}&page=${currentHistoryPage}&page_size=${pageSize}`)
                 .then(response => response.json())
                 .then(data => {
                     const report = data.report || {};

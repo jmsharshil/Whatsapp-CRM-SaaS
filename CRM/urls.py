@@ -15,6 +15,12 @@ from CRM.jms_campaign_views import JMSCampaignUploadView, JMSCampaignHistoryView
 from CRM.icemake_views import IceMakeDataAPIView
 from CRM.icemake_df_views import IceMakeDFDataAPIView
 from CRM.ai4trades_views import Ai4TradesKBUploadAPIView, Ai4TradesMessagesAPIView, Ai4TradesSendTemplateAPIView
+from CRM.jaivik_utils import (
+    jaivik_lists_view,
+    jaivik_list_detail_view,
+    jaivik_list_contacts_view,
+    jaivik_list_contact_delete_view,
+)
 
 urlpatterns = [
 
@@ -104,12 +110,19 @@ path("api/templates/analytics/",     MetaTemplateAnalyticsView.as_view(), name="
     path("api/icemake/data/", IceMakeDataAPIView.as_view(), name="icemake-data"),
     path("api/icemake-df/data/", IceMakeDFDataAPIView.as_view(), name="icemake-df-data"),
     
-    # ── Avantika Bot ──────────────────────────────────────────────────────────
-    path("avantika-template/", avantika_template_view, name="avantika-template-view"),
-    path("avantika-preview/", avantika_preview_view, name="avantika-preview-view"),
-    path("avantika-campaign/", avantika_campaign_view, name="avantika-campaign-view"),
-    path("avantika-upload-csv/", avantika_upload_csv_view, name="avantika-upload-csv-view"),
-    path("api/avantika/history/", avantika_history_api, name="avantika-history-api"),
+    # ── Jaivik Bot ──────────────────────────────────────────────────────────
+    path("jaivik-template/", jaivik_template_view, name="jaivik-template-view"),
+    path("jaivik-preview/", jaivik_preview_view, name="jaivik-preview-view"),
+    path("jaivik-campaign/", jaivik_campaign_view, name="jaivik-campaign-view"),
+    path("jaivik-upload-csv/", jaivik_upload_csv_view, name="jaivik-upload-csv-view"),
+    path("api/jaivik/history/", jaivik_history_api, name="jaivik-history-api"),
+
+    # ── Jaivik Contact Lists ──────────────────────────────────────────────────
+    path("api/jaivik/lists/", jaivik_lists_view, name="jaivik-lists"),
+    path("api/jaivik/lists/upload/", jaivik_lists_view, name="jaivik-lists-upload"),
+    path("api/jaivik/lists/<int:pk>/", jaivik_list_detail_view, name="jaivik-list-detail"),
+    path("api/jaivik/lists/<int:pk>/contacts/", jaivik_list_contacts_view, name="jaivik-list-contacts"),
+    path("api/jaivik/lists/<int:pk>/contacts/<int:contact_id>/", jaivik_list_contact_delete_view, name="jaivik-list-contact-delete"),
     
     # ── Navratri ──────────────────────────────────────────────────────────────
     path("api/navratri/register/", NavratriRegistrationAPIView.as_view(), name="navratri-register"),

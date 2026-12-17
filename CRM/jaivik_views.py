@@ -3,17 +3,17 @@ import requests
 import logging
 import threading
 from django.conf import settings
-from .models import AvantikaContact, AvantikaTemplate
+from .models import JaivikContact, JaivikTemplate
 from django.db import models
 from .jmschatagents_views import SafeCache
 
 logger = logging.getLogger(__name__)
 
-avantika_sessions = SafeCache(prefix="avantika_sess:", default_ttl=60 * 60)
-AVANTIKA_SESSION_TTL = 60 * 60
+jaivik_sessions = SafeCache(prefix="jaivik_sess:", default_ttl=60 * 60)
+JAIVIK_SESSION_TTL = 60 * 60
 
 
-AVANTIKA_BOT_TRIGGER = "avantika"
+JAIVIK_BOT_TRIGGER = "jaivik"
 JAIVIK_PHONE_NUMBER_ID = "1232951769906831"
 
 def _jaivik_api_url() -> str:
@@ -139,15 +139,15 @@ def jaivik_send_template(to: str, template_name: str, language_code: str = "en",
     return _jaivik_send_payload_sync(payload)
 
 
-def _handle_avantika_bot(phone: str, text: str, phone_number_id: str = None, inbound_msg_id: int = None, client_name: str = "") -> bool:
-    """Avantika bot logic using Jaivik views.
+def _handle_jaivik_bot(phone: str, text: str, phone_number_id: str = None, inbound_msg_id: int = None, client_name: str = "") -> bool:
+    """Jaivik bot logic using Jaivik views.
     As per user request, this bot should NOT auto-reply to incoming messages.
     The inbound message is already saved by the unified webhook.
     """
     return True
 
 
-def render_avantika_image_bytes(
+def render_jaivik_image_bytes(
     base_image_file,
     name: str,
     phone: str,
@@ -163,7 +163,7 @@ def render_avantika_image_bytes(
     phone_font: str = "framdcn.ttf",
     text_only: bool = False,
 ) -> bytes:
-    """Render personalized Avantika image in-memory using PIL (JPEG full image or transparent PNG text layer)."""
+    """Render personalized Jaivik image in-memory using PIL (JPEG full image or transparent PNG text layer)."""
     from PIL import Image, ImageDraw, ImageFont
     from io import BytesIO
 
@@ -251,7 +251,7 @@ def render_avantika_image_bytes(
     return buffer.getvalue()
 
 
-def generate_avantika_image(contact, active_template) -> str:
+def generate_jaivik_image(contact, active_template) -> str:
     from django.core.files.base import ContentFile
     from django.core.files.storage import default_storage
     import time
@@ -264,7 +264,7 @@ def generate_avantika_image(contact, active_template) -> str:
     a_font_size = getattr(active_template, 'address_font_size', max(12, int(active_template.font_size * 0.75)))
 
     with active_template.base_image.open('rb') as f:
-        jpeg_bytes = render_avantika_image_bytes(
+        jpeg_bytes = render_jaivik_image_bytes(
             base_image_file=f,
             name=contact.name,
             phone=contact.phone,
@@ -281,7 +281,7 @@ def generate_avantika_image(contact, active_template) -> str:
         )
 
     timestamp = int(time.time())
-    generated_filename = f"avantika/generated/gen_{clean_phone}_{timestamp}.jpg"
+    generated_filename = f"jaivik/generated/gen_{clean_phone}_{timestamp}.jpg"
     default_storage.save(generated_filename, ContentFile(jpeg_bytes))
     file_url = default_storage.url(generated_filename)
 

@@ -60,16 +60,17 @@ admin.site.register(NavratriRegistration)
 
 admin.site.register(MetaRegistrationDetails)
 
-# Avantika Models
-admin.site.register(AvantikaContact)
-admin.site.register(AvantikaTemplate)
+# Jaivik Models
+admin.site.register(JaivikContactList)
+admin.site.register(JaivikContact)
+admin.site.register(JaivikTemplate)
 
-class AvantikaCampaignHistoryAdmin(admin.ModelAdmin):
+class JaivikCampaignHistoryAdmin(admin.ModelAdmin):
     list_display = ['name', 'phone', 'template', 'campaign_run_id', 'status']
     search_fields = ['name', 'phone', 'campaign_run_id']
     list_filter = ['status', 'template']
 
-admin.site.register(AvantikaCampaignHistory, AvantikaCampaignHistoryAdmin)
+admin.site.register(JaivikCampaignHistory, JaivikCampaignHistoryAdmin)
 
 
 class AuditLogAdmin(admin.ModelAdmin):
@@ -101,4 +102,4 @@ class LoginOTPAdmin(admin.ModelAdmin):
     ordering = ['-created_at']
 
 
-admin.site.register(LoginOTP, LoginOTPAdmin)
+admin.site.register(LoginOTP, LoginOTPAdmin)

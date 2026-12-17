@@ -590,19 +590,43 @@ class MetaRegistrationDetails(models.Model):
         return f"Meta Registration for {self.client.name}"
 
 
-class AvantikaContact(models.Model):
-    """Fixed list of users allowed to trigger Avantika Bot."""
-    phone = models.CharField(max_length=50, unique=True)
+class JaivikContactList(models.Model):
+    """Represents an uploaded CSV contact list for Jaivik campaigns."""
     name = models.CharField(max_length=255)
+    file_name = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+
+    def __str__(self):
+        return f"{self.name} ({self.contacts.count()} contacts)"
+
+
+class JaivikContact(models.Model):
+    """Contacts belonging to a Jaivik CSV contact list."""
+    contact_list = models.ForeignKey(
+        JaivikContactList,
+        on_delete=models.CASCADE,
+        related_name="contacts",
+        null=True,
+        blank=True,
+    )
+    phone = models.CharField(max_length=50)
+    name = models.CharField(max_length=255, blank=True, default="")
     address = models.CharField(max_length=500, blank=True, null=True)
-    
+
+    class Meta:
+        unique_together = ("contact_list", "phone")
+
     def __str__(self):
         return f"{self.name} ({self.phone})"
 
 
-class AvantikaTemplate(models.Model):
-    """Dynamic templates for Avantika Bot."""
-    base_image = models.ImageField(upload_to='avantika/templates/')
+class JaivikTemplate(models.Model):
+    """Dynamic templates for Jaivik Bot."""
+    base_image = models.ImageField(upload_to='jaivik/templates/')
     name_x = models.IntegerField(default=100)
     name_y = models.IntegerField(default=100)
     font_size = models.IntegerField(default=60)
@@ -620,14 +644,14 @@ class AvantikaTemplate(models.Model):
     
     def __str__(self):
         status = "Active" if self.is_active else "Inactive"
-        return f"Avantika Template {self.id} ({status})"
+        return f"Jaivik Template {self.id} ({status})"
 
-class AvantikaCampaignHistory(models.Model):
-    """History of sent Avantika campaigns."""
-    contact = models.ForeignKey(AvantikaContact, on_delete=models.SET_NULL, null=True, blank=True)
+class JaivikCampaignHistory(models.Model):
+    """History of sent Jaivik campaigns."""
+    contact = models.ForeignKey(JaivikContact, on_delete=models.SET_NULL, null=True, blank=True)
     phone = models.CharField(max_length=50, blank=True, null=True)
     name = models.CharField(max_length=255, blank=True, null=True)
-    template = models.ForeignKey(AvantikaTemplate, on_delete=models.SET_NULL, null=True, blank=True)
+    template = models.ForeignKey(JaivikTemplate, on_delete=models.SET_NULL, null=True, blank=True)
     campaign_run_id = models.CharField(max_length=100, blank=True, null=True)
     status = models.CharField(max_length=50, default="Sent")
     error_message = models.TextField(blank=True, null=True)

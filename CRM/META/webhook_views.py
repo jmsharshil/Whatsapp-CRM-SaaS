@@ -82,10 +82,10 @@ from CRM.jmschatagents_views import (
     _send,
 )
 from CRM.jaivik_views import (
-    avantika_sessions,
-    AVANTIKA_SESSION_TTL,
-    AVANTIKA_BOT_TRIGGER,
-    _handle_avantika_bot,
+    jaivik_sessions,
+    JAIVIK_SESSION_TTL,
+    JAIVIK_BOT_TRIGGER,
+    _handle_jaivik_bot,
 )
 
 from CRM.gigatel_views import handle_gigatel_message
@@ -339,7 +339,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
 
     # ── Sessions ──────────────────────────────────────────────────────────
     ind_sess = ind_sessions.get(_sess_key(raw_phone))
-    avantika_sess = avantika_sessions.get(raw_phone)
+    jaivik_sess = jaivik_sessions.get(raw_phone)
     mf_sess = mf_sessions.get(raw_phone)
     wa_sess = wa_sessions.get(raw_phone)
     shopify_sess = shopify_sessions.get(raw_phone)
@@ -349,7 +349,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
 
     # ── Route decision ────────────────────────────────────────────────────
     go_industry = False
-    go_avantika = False
+    go_jaivik = False
     go_mf = False
     go_wa = False
     go_jms = False
@@ -370,8 +370,8 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             mf_sessions.delete(raw_phone)
         if keep_bot != "wa":
             wa_sessions.delete(raw_phone)
-        if keep_bot != "avantika":
-            avantika_sessions.delete(raw_phone)
+        if keep_bot != "jaivik":
+            jaivik_sessions.delete(raw_phone)
         if keep_bot != "shopify":
             shopify_sessions.delete(raw_phone)
         if keep_bot != "hotel":
@@ -385,9 +385,9 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
     if text_lower in INDUSTRY_TRIGGERS:
         go_industry = True
         _clear_other_sessions("industry")
-    elif text_lower == AVANTIKA_BOT_TRIGGER:
-        go_avantika = True
-        _clear_other_sessions("avantika")
+    elif text_lower == JAIVIK_BOT_TRIGGER:
+        go_jaivik = True
+        _clear_other_sessions("jaivik")
     elif text_lower in MF_BOT_TRIGGER:
         go_mf = True
         _clear_other_sessions("mf")
@@ -422,8 +422,8 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
         # 2. Active Sessions (Fallback)
         if ind_sess and ind_sess.get("stage", "idle") != "idle":
             go_industry = True
-        elif avantika_sess and avantika_sess.get("stage") == "active":
-            go_avantika = True
+        elif jaivik_sess and jaivik_sess.get("stage") == "active":
+            go_jaivik = True
         elif mf_sess and mf_sess.get("stage") in ["active", "awaiting_search_query", "awaiting_category", "awaiting_llm_query"]:
             go_mf = True
         elif wa_sess and wa_sess.get("stage") == "active":
@@ -481,12 +481,12 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
         except Exception as e:
             logger.exception("Industry bot error: %s", e)
 
-    elif go_avantika:
-        logger.info("[Webhook/JMS] → AVANTIKA BOT for %s", raw_phone)
+    elif go_jaivik:
+        logger.info("[Webhook/JMS] → JAIVIK BOT for %s", raw_phone)
         try:
-            _handle_avantika_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, client_name=client_name)
+            _handle_jaivik_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, client_name=client_name)
         except Exception as e:
-            logger.exception("Avantika bot error: %s", e)
+            logger.exception("Jaivik bot error: %s", e)
             
     elif go_mf:
         logger.info("[Webhook/JMS] → MUTUAL FUNDS BOT for %s", raw_phone)
@@ -877,7 +877,7 @@ class WhatsAppWebhookView(APIView):
                             logger.info("[Webhook] Routing message to Amritcement Bot")
                             handle_amritcement_message(msg)
                         elif jaivik_phone_id and phone_number_id == jaivik_phone_id:
-                            logger.info("[Webhook] Routing message to Jaivik (Avantika) Bot")
+                            logger.info("[Webhook] Routing message to Jaivik (Jaivik) Bot")
                             raw_phone = _normalize_e164_phone(msg.get("from", ""))
                             text = _extract_text_for_routing(msg) or ""
                             msg_type = msg.get("type", "text")
@@ -913,7 +913,7 @@ class WhatsAppWebhookView(APIView):
                                 db_msg.message_type = msg_type
                                 db_msg.meta_message_id = msg.get("id", "")
                                 db_msg.save(update_fields=["message_type", "meta_message_id"])
-                            _handle_avantika_bot(raw_phone, text, phone_number_id, inbound_msg_id=db_msg.id if db_msg else None, client_name=client_name)
+                            _handle_jaivik_bot(raw_phone, text, phone_number_id, inbound_msg_id=db_msg.id if db_msg else None, client_name=client_name)
                         elif acva_phone_id and phone_number_id == acva_phone_id:
                             print(f"========== WEBHOOK MATCHED ACVA PHONE ID: {acva_phone_id} ==========")
                             logger.info("[Webhook] Routing message to ACVA Bot")
@@ -1203,15 +1203,15 @@ def _handle_status_update(status_payload: dict):
     if rec_updated:
         logger.info("[Webhook] CampaignRecipient status wamid=%s -> %s", wa_msg_id, new_status)
 
-    # 3. Update AvantikaCampaignHistory status if matched by ID or wamid
+    # 3. Update JaivikCampaignHistory status if matched by ID or wamid
     # try:
-    #     from CRM.models import AvantikaCampaignHistory
+    #     from CRM.models import JaivikCampaignHistory
     #     # Fast indexed or recent record filter to prevent locking/blocking the database
-    #     AvantikaCampaignHistory.objects.filter(
+    #     JaivikCampaignHistory.objects.filter(
     #         error_message__contains=wa_msg_id
     #     ).update(status=new_status.capitalize())
     # except Exception as e:
-    #     logger.debug("[Webhook] Error updating AvantikaCampaignHistory status: %s", e)
+    #     logger.debug("[Webhook] Error updating JaivikCampaignHistory status: %s", e)
 
     # print(f"✅ DB Updated -> Message: {bool(updated)}, CampaignRecipient: {bool(rec_updated)}")
     # print(f"===================================================================\n")

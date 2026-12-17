@@ -2922,7 +2922,7 @@ def _authenticate_client(request):
         
     return phone_number_id, None
 
-def _strict_avantika_auth(request):
+def _strict_jaivik_auth(request):
     auth_header = request.headers.get("Authorization", "")
     phone_number_id = None
     if auth_header.startswith("Bearer "):
@@ -2937,9 +2937,9 @@ def _strict_avantika_auth(request):
     return None
 
 @csrf_exempt
-def avantika_template_view(request):
-    """Admin view to upload and configure Avantika dynamic templates."""
-    from .models import AvantikaTemplate, AvantikaContact
+def jaivik_template_view(request):
+    """Admin view to upload and configure Jaivik dynamic templates."""
+    from .models import JaivikTemplate, JaivikContact
     import os, base64
 
     font_b64 = {}
@@ -2953,14 +2953,18 @@ def avantika_template_view(request):
     
     # Allow browser to load HTML directly without auth
     if request.method == "GET" and not is_api:
-        active_template = AvantikaTemplate.objects.filter(is_active=True).first()
+        active_template = JaivikTemplate.objects.filter(is_active=True).first()
         # if active_template:
-        #     print(f"[AVANTIKA GET TEMPLATE] ID={active_template.id} | name_font={active_template.name_font} | address_font={active_template.address_font} | phone_font={active_template.phone_font} | sizes=({active_template.font_size}, {active_template.address_font_size}, {active_template.phone_font_size}) | pos=({active_template.name_x}, {active_template.name_y})", flush=True)
-        # print(f"[AVANTIKA GET TEMPLATE] Loaded embedded Base64 fonts: {list(font_b64.keys())}", flush=True)
-        contacts = AvantikaContact.objects.all().order_by('-id')
+        #     print(f"[JAIVIK GET TEMPLATE] ID={active_template.id} | name_font={active_template.name_font} | address_font={active_template.address_font} | phone_font={active_template.phone_font} | sizes=({active_template.font_size}, {active_template.address_font_size}, {active_template.phone_font_size}) | pos=({active_template.name_x}, {active_template.name_y})", flush=True)
+        # print(f"[JAIVIK GET TEMPLATE] Loaded embedded Base64 fonts: {list(font_b64.keys())}", flush=True)
+        contact_list_id = (request.POST.get("contact_list_id") or request.GET.get("contact_list_id") or "").strip()
+        if contact_list_id and contact_list_id.isdigit():
+            contacts = JaivikContact.objects.filter(contact_list_id=int(contact_list_id))
+        else:
+            contacts = JaivikContact.objects.all().order_by('-id')
         contacts_count = contacts.count()
         # Provide the token to the template so forms can submit successfully
-        return render(request, "avantika_admin.html", {
+        return render(request, "jaivik_admin.html", {
             "active_template": active_template,
             "auth_token": "1232951769906831",
             "contacts": contacts[:200],
@@ -2968,7 +2972,7 @@ def avantika_template_view(request):
             "font_b64": font_b64
         })
         
-    auth_err = _strict_avantika_auth(request)
+    auth_err = _strict_jaivik_auth(request)
     if auth_err: return auth_err
 
     
@@ -2984,14 +2988,14 @@ def avantika_template_view(request):
         address_font = request.POST.get("address_font", "Montserrat-Medium.ttf")
         phone_font = request.POST.get("phone_font", "Montserrat-SemiBold.ttf")
         
-        active_template = AvantikaTemplate.objects.filter(is_active=True).first()
+        active_template = JaivikTemplate.objects.filter(is_active=True).first()
         # print("\n" + "="*60, flush=True)
-        # print(f"[AVANTIKA TEMPLATE SAVE] POST DATA -> name_font={name_font}, address_font={address_font}, phone_font={phone_font}, size=({font_size}, {address_font_size}, {phone_font_size}), pos=({name_x}, {name_y})", flush=True)
+        # print(f"[JAIVIK TEMPLATE SAVE] POST DATA -> name_font={name_font}, address_font={address_font}, phone_font={phone_font}, size=({font_size}, {address_font_size}, {phone_font_size}), pos=({name_x}, {name_y})", flush=True)
         # print("="*60 + "\n", flush=True)
         
         if base_image:
-            AvantikaTemplate.objects.update(is_active=False)
-            AvantikaTemplate.objects.create(
+            JaivikTemplate.objects.update(is_active=False)
+            JaivikTemplate.objects.create(
                 base_image=base_image,
                 name_x=int(name_x),
                 name_y=int(name_y),
@@ -3026,16 +3030,16 @@ def avantika_template_view(request):
                 return JsonResponse({"error": "Please upload a valid image."}, status=400)
             messages.error(request, "Please upload a valid image.")
             
-        return redirect('avantika-template-view')
+        return redirect('jaivik-template-view')
             
     if is_api:
         return JsonResponse({"error": "Method not allowed"}, status=405)
         
-    active_template = AvantikaTemplate.objects.filter(is_active=True).first()
-    contacts = AvantikaContact.objects.all().order_by('-id')
+    active_template = JaivikTemplate.objects.filter(is_active=True).first()
+    contacts = JaivikContact.objects.all().order_by('-id')
     contacts_count = contacts.count()
     auth_token = request.GET.get("auth") or request.POST.get("auth") or "1232951769906831"
-    return render(request, "avantika_admin.html", {
+    return render(request, "jaivik_admin.html", {
         "active_template": active_template,
         "auth_token": auth_token,
         "contacts": contacts[:200],
@@ -3045,9 +3049,9 @@ def avantika_template_view(request):
 
 
 @csrf_exempt
-def avantika_preview_view(request):
+def jaivik_preview_view(request):
     """In-memory PIL preview API: returns exact image/jpeg without saving to DB or storage."""
-    auth_err = _strict_avantika_auth(request)
+    auth_err = _strict_jaivik_auth(request)
     if auth_err:
         return auth_err
 
@@ -3055,10 +3059,10 @@ def avantika_preview_view(request):
         return JsonResponse({"error": "Method not allowed"}, status=405)
 
     from django.http import HttpResponse
-    from .models import AvantikaTemplate
-    from .jaivik_views import render_avantika_image_bytes
+    from .models import JaivikTemplate
+    from .jaivik_views import render_jaivik_image_bytes
 
-    active_template = AvantikaTemplate.objects.filter(is_active=True).first()
+    active_template = JaivikTemplate.objects.filter(is_active=True).first()
     uploaded_image = request.FILES.get("base_image")
 
     if not uploaded_image and (not active_template or not active_template.base_image):
@@ -3098,7 +3102,7 @@ def avantika_preview_view(request):
 
     try:
         if uploaded_image:
-            img_bytes = render_avantika_image_bytes(
+            img_bytes = render_jaivik_image_bytes(
                 base_image_file=uploaded_image,
                 name=sample_name,
                 phone=sample_phone,
@@ -3116,7 +3120,7 @@ def avantika_preview_view(request):
             )
         else:
             with active_template.base_image.open("rb") as f:
-                img_bytes = render_avantika_image_bytes(
+                img_bytes = render_jaivik_image_bytes(
                     base_image_file=f,
                     name=sample_name,
                     phone=sample_phone,
@@ -3145,12 +3149,12 @@ import csv
 import io
 
 @csrf_exempt
-def avantika_upload_csv_view(request):
-    """Admin view to upload CSV and populate AvantikaContact."""
-    auth_err = _strict_avantika_auth(request)
+def jaivik_upload_csv_view(request):
+    """Admin view to upload CSV and populate JaivikContact."""
+    auth_err = _strict_jaivik_auth(request)
     if auth_err: return auth_err
     
-    from .models import AvantikaContact
+    from .models import JaivikContact
     
     is_api = request.headers.get("Authorization", "").startswith("Bearer ")
         
@@ -3159,19 +3163,19 @@ def avantika_upload_csv_view(request):
         if not csv_file:
             if is_api: return JsonResponse({"error": "Please upload a CSV file."}, status=400)
             messages.error(request, "Please upload a CSV file.")
-            return redirect('avantika-template-view')
+            return redirect('jaivik-template-view')
         
         if not csv_file.name.endswith('.csv'):
             if is_api: return JsonResponse({"error": "File is not a valid CSV."}, status=400)
             messages.error(request, "File is not a valid CSV.")
-            return redirect('avantika-template-view')
+            return redirect('jaivik-template-view')
             
         try:
             file_data = csv_file.read().decode("utf-8")
             csv_data = csv.reader(io.StringIO(file_data))
             
             # Clear old contacts so only the newly uploaded CSV is stored
-            AvantikaContact.objects.all().delete()
+            JaivikContact.objects.all().delete()
             
             # Read first row to see if it's a header
             first_row = next(csv_data, None)
@@ -3179,11 +3183,11 @@ def avantika_upload_csv_view(request):
                 if any(c.isalpha() for c in first_row[0]):
                     pass # Header skipped
                 else:
-                    _process_row(first_row, AvantikaContact)
+                    _process_row(first_row, JaivikContact)
                     
             count = 0
             for row in csv_data:
-                if _process_row(row, AvantikaContact):
+                if _process_row(row, JaivikContact):
                     count += 1
                     
             if is_api:
@@ -3196,16 +3200,16 @@ def avantika_upload_csv_view(request):
             
     if is_api:
         return JsonResponse({"error": "Method not allowed"}, status=405)
-    return redirect('/avantika-template/?step=contactsTab#contactsTab')
+    return redirect('/jaivik-template/?step=contactsTab#contactsTab')
 
-def _process_row(row, AvantikaContact):
+def _process_row(row, JaivikContact):
     if len(row) >= 2:
         phone = row[0].strip()
         name = row[1].strip()
         address = row[2].strip() if len(row) > 2 else ""
         if phone:
             clean_phone = phone.lstrip('+')
-            obj, created = AvantikaContact.objects.update_or_create(
+            obj, created = JaivikContact.objects.update_or_create(
                 phone=clean_phone,
                 defaults={'name': name, 'address': address}
             )
@@ -3214,21 +3218,21 @@ def _process_row(row, AvantikaContact):
 
 
 @csrf_exempt
-def avantika_campaign_view(request):
+def jaivik_campaign_view(request):
     """Admin view to trigger outbound template campaign."""
-    auth_err = _strict_avantika_auth(request)
+    auth_err = _strict_jaivik_auth(request)
     if auth_err: return auth_err
     
-    from .models import AvantikaContact, AvantikaTemplate, AvantikaCampaignHistory
-    from .jaivik_views import generate_avantika_image, jaivik_send_template
+    from .models import JaivikContact, JaivikTemplate, JaivikCampaignHistory
+    from .jaivik_views import generate_jaivik_image, jaivik_send_template
     import json
     
     is_api = request.headers.get("Authorization", "").startswith("Bearer ")
     
     if request.method == "POST":
-        active_template = AvantikaTemplate.objects.filter(is_active=True).first()
+        active_template = JaivikTemplate.objects.filter(is_active=True).first()
         # print("\n" + "="*60, flush=True)
-        # print(f"[AVANTIKA CAMPAIGN START] active_template={active_template.id if active_template else None} | fonts=({getattr(active_template, 'name_font', None)}, {getattr(active_template, 'address_font', None)}, {getattr(active_template, 'phone_font', None)})", flush=True)
+        # print(f"[JAIVIK CAMPAIGN START] active_template={active_template.id if active_template else None} | fonts=({getattr(active_template, 'name_font', None)}, {getattr(active_template, 'address_font', None)}, {getattr(active_template, 'phone_font', None)})", flush=True)
         # print("="*60 + "\n", flush=True)
         
         # Support dynamic media type (image, video, document) with fixed hardcoded template names
@@ -3252,7 +3256,7 @@ def avantika_campaign_view(request):
             from django.core.files.storage import default_storage
             import time
             ts = int(time.time())
-            folder = f"avantika/{media_type}s"
+            folder = f"jaivik/{media_type}s"
             saved_name = default_storage.save(f"{folder}/{ts}_{uploaded_media_file.name}", uploaded_media_file)
             f_url = default_storage.url(saved_name)
             if f_url.startswith('/'):
@@ -3268,12 +3272,16 @@ def avantika_campaign_view(request):
         if media_type == "image" and not active_template and not direct_media_url:
             if is_api: return JsonResponse({"error": "No active template or image provided"}, status=404)
             messages.error(request, "No active template found!")
-            return render(request, "avantika_admin.html")
+            return render(request, "jaivik_admin.html")
             
         import uuid
         run_id = str(uuid.uuid4())
             
-        contacts = AvantikaContact.objects.all()
+        contact_list_id = (request.POST.get("contact_list_id") or request.GET.get("contact_list_id") or "").strip()
+        if contact_list_id and contact_list_id.isdigit():
+            contacts = JaivikContact.objects.filter(contact_list_id=int(contact_list_id))
+        else:
+            contacts = JaivikContact.objects.all()
         count = 0
         errors = []
 
@@ -3307,8 +3315,8 @@ def avantika_campaign_view(request):
                     if direct_media_url:
                         img_url = direct_media_url
                     else:
-                        local_template = AvantikaTemplate.objects.get(id=active_template.id)
-                        img_url = generate_avantika_image(contact, local_template)
+                        local_template = JaivikTemplate.objects.get(id=active_template.id)
+                        img_url = generate_jaivik_image(contact, local_template)
                     header_component = {
                         "type": "header",
                         "parameters": [{"type": "image", "image": {"link": img_url}}]
@@ -3358,12 +3366,12 @@ def avantika_campaign_view(request):
                 local_tmpl = None
                 if active_template:
                     try:
-                        local_tmpl = AvantikaTemplate.objects.get(id=active_template.id)
+                        local_tmpl = JaivikTemplate.objects.get(id=active_template.id)
                     except:
                         pass
 
                 wamid_tag = f"wamid:{msg_id}" if msg_id else ""
-                history_rec = AvantikaCampaignHistory.objects.create(
+                history_rec = JaivikCampaignHistory.objects.create(
                     contact=contact,
                     phone=contact.phone,
                     name=contact.name,
@@ -3376,7 +3384,7 @@ def avantika_campaign_view(request):
             except Exception as e:
                 print(f"Error sending campaign to {contact.phone}: {str(e)}")
                 fail_template = active_template
-                AvantikaCampaignHistory.objects.create(
+                JaivikCampaignHistory.objects.create(
                     contact=contact,
                     phone=contact.phone,
                     name=contact.name,
@@ -3410,27 +3418,27 @@ def avantika_campaign_view(request):
             return JsonResponse({"success": True, "campaign_run_id": run_id, "sent_count": count, "errors": errors if errors else None})
             
         messages.success(request, f"Campaign successfully sent to {count} contacts!")
-        return redirect('/avantika-template/?step=analyticsTab#analyticsTab')
+        return redirect('/jaivik-template/?step=analyticsTab#analyticsTab')
         
     if is_api:
         return JsonResponse({"error": "Method not allowed"}, status=405)
-    return redirect('/avantika-template/?step=campaignTab#campaignTab')
+    return redirect('/jaivik-template/?step=campaignTab#campaignTab')
 
 @csrf_exempt
-def avantika_history_api(request):
-    """API to return history and live report of Avantika/Jaivik campaign sent."""
-    auth_err = _strict_avantika_auth(request)
+def jaivik_history_api(request):
+    """API to return history and live report of Jaivik/Jaivik campaign sent."""
+    auth_err = _strict_jaivik_auth(request)
     if auth_err: return auth_err
 
     if request.method != "GET":
         return JsonResponse({"error": "Method not allowed"}, status=405)
 
-    from .models import AvantikaCampaignHistory, Message
+    from .models import JaivikCampaignHistory, Message
     from django.db.models import Q, Count
     import re
     import datetime
 
-    history_records = AvantikaCampaignHistory.objects.select_related('contact').all().order_by('-sent_at')
+    history_records = JaivikCampaignHistory.objects.select_related('contact').all().order_by('-sent_at')
 
     # Filter by specific template/campaign if provided
     template_id = (request.GET.get('template_id') or '').strip()
@@ -3574,7 +3582,7 @@ def avantika_history_api(request):
 
     if records_to_sync:
         try:
-            AvantikaCampaignHistory.objects.bulk_update(records_to_sync, ['status'], batch_size=100)
+            JaivikCampaignHistory.objects.bulk_update(records_to_sync, ['status'], batch_size=100)
         except Exception as be:
             logger.debug(f"Non-critical bulk_update error in history api: {be}")
 
