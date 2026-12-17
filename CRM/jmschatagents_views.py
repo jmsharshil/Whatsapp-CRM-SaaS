@@ -133,71 +133,142 @@ def markdown_to_html(text: str) -> str:
 
 class SafeCache:
     """
-    Tries Django cache; falls back to a thread-safe in-process dict if Redis
-    is unavailable.  Each bot gets its own instance with a distinct prefix.
+    Database-backed session store using Conversation.bot_metadata.
+    Shared across all Gunicorn workers and survives server restarts.
+    Each bot gets its own instance with a distinct prefix key inside bot_metadata.
     """
 
     def __init__(self, prefix: str = "sess:", default_ttl: int = 3600):
-        self.prefix        = prefix
-        self.default_ttl   = default_ttl
-        self._fallback     = {}
-        self._lock         = Lock()
-        self._use_fallback = False
-        try:
-            cache.set(f"__smoke_{prefix}__", "ok", 5)
-            if cache.get(f"__smoke_{prefix}__") != "ok":
-                self._use_fallback = True
-                logger.error("SafeCache[%s] smoke test failed; using fallback dict", prefix)
-            else:
-                logger.info("SafeCache[%s] — cache backend OK", prefix)
-        except Exception as e:
-            self._use_fallback = True
-            logger.error("SafeCache[%s] backend error; fallback dict: %s", prefix, e)
+        self.prefix = prefix
+        self.default_ttl = default_ttl
 
-    def _k(self, key: str) -> str:
-        return f"{self.prefix}{key}"
+    @staticmethod
+    def _default_phone_number_id():
+        return os.getenv("WHATSAPP_PHONE_NUMBER_ID") or None
+
+    @staticmethod
+    def _phone_variants(phone: str) -> tuple[str, list[str]]:
+        raw = str(phone or "").strip()
+        if not raw:
+            return "", []
+        no_plus = raw.lstrip("+")
+        with_plus = f"+{no_plus}" if no_plus.isdigit() else raw
+        variants = list(dict.fromkeys([raw, with_plus, no_plus]))
+        return with_plus, variants
+
+    def _get_conversation(self, phone: str, create: bool = False):
+        primary_phone, variants = self._phone_variants(phone)
+        if not primary_phone:
+            return None
+        pid = self._default_phone_number_id()
+        if create:
+            customer = Customer.objects.filter(phone__in=variants).first()
+            if not customer:
+                try:
+                    with transaction.atomic():
+                        customer, _ = Customer.objects.get_or_create(
+                            phone=primary_phone,
+                            defaults={"name": "Unknown"},
+                        )
+                except Exception:
+                    customer = Customer.objects.filter(phone__in=variants).first()
+                    if not customer:
+                        raise
+            conv = (
+                Conversation.objects.select_for_update()
+                .filter(customer=customer, phone_number_id=pid)
+                .order_by("-id")
+                .first()
+            )
+            if not conv and pid:
+                conv = (
+                    Conversation.objects.select_for_update()
+                    .filter(customer=customer)
+                    .order_by("-id")
+                    .first()
+                )
+            if not conv:
+                conv = Conversation.objects.create(
+                    customer=customer,
+                    phone_number_id=pid,
+                )
+            return conv
+
+        customer = Customer.objects.filter(phone__in=variants).first()
+        if not customer:
+            return None
+        conv = (
+            Conversation.objects.filter(customer=customer, phone_number_id=pid)
+            .order_by("-id")
+            .first()
+        )
+        if not conv and pid:
+            conv = (
+                Conversation.objects.filter(customer=customer)
+                .order_by("-id")
+                .first()
+            )
+        return conv
 
     def get(self, key: str, default=None):
-        k = self._k(key)
-        if self._use_fallback:
-            with self._lock:
-                return self._fallback.get(k, default)
         try:
-            return cache.get(k, default=default)
+            conv = self._get_conversation(key, create=False)
+            if not conv or not isinstance(conv.bot_metadata, dict):
+                return default
+            entry = conv.bot_metadata.get(self.prefix)
+            if not isinstance(entry, dict) or "data" not in entry:
+                return default
+            expires_at = entry.get("expires_at")
+            if expires_at is not None and time.time() > expires_at:
+                self.delete(key)
+                return default
+            return entry["data"]
         except Exception as e:
-            logger.error("Cache get failed; fallback: %s", e)
-            self._use_fallback = True
-            with self._lock:
-                return self._fallback.get(k, default)
+            logger.exception("SafeCache[%s] DB get failed for %s: %s", self.prefix, key, e)
+            return default
 
     def set(self, key: str, value, timeout=None):
-        k       = self._k(key)
         timeout = timeout if timeout is not None else self.default_ttl
-        if self._use_fallback:
-            with self._lock:
-                self._fallback[k] = value
-            return
+        expires_at = (time.time() + timeout) if timeout else None
         try:
-            cache.set(k, value, timeout=timeout)
+            safe_value = json.loads(json.dumps(value, default=str))
+            with transaction.atomic():
+                conv = self._get_conversation(key, create=True)
+                if not conv:
+                    return
+                meta = dict(conv.bot_metadata) if isinstance(conv.bot_metadata, dict) else {}
+                meta[self.prefix] = {
+                    "data": safe_value,
+                    "expires_at": expires_at,
+                }
+                conv.bot_metadata = meta
+                conv.save(update_fields=["bot_metadata"])
         except Exception as e:
-            logger.error("Cache set failed; fallback: %s", e)
-            self._use_fallback = True
-            with self._lock:
-                self._fallback[k] = value
+            logger.exception("SafeCache[%s] DB set failed for %s: %s", self.prefix, key, e)
 
     def delete(self, key: str):
-        k = self._k(key)
-        if self._use_fallback:
-            with self._lock:
-                self._fallback.pop(k, None)
-            return
         try:
-            cache.delete(k)
+            _, variants = self._phone_variants(key)
+            if not variants:
+                return
+            with transaction.atomic():
+                customer = Customer.objects.filter(phone__in=variants).first()
+                if not customer:
+                    return
+                pid = self._default_phone_number_id()
+                qs = Conversation.objects.select_for_update().filter(customer=customer)
+                conv = qs.filter(phone_number_id=pid).order_by("-id").first()
+                if not conv and pid:
+                    conv = qs.order_by("-id").first()
+                if not conv or not isinstance(conv.bot_metadata, dict):
+                    return
+                if self.prefix in conv.bot_metadata:
+                    meta = dict(conv.bot_metadata)
+                    meta.pop(self.prefix, None)
+                    conv.bot_metadata = meta
+                    conv.save(update_fields=["bot_metadata"])
         except Exception as e:
-            logger.error("Cache delete failed; fallback: %s", e)
-            self._use_fallback = True
-            with self._lock:
-                self._fallback.pop(k, None)
+            logger.exception("SafeCache[%s] DB delete failed for %s: %s", self.prefix, key, e)
 
 
 # ── Per-bot session stores (separate key prefixes, no cross-contamination) ────
@@ -2705,20 +2776,7 @@ def global_search(request):
 MF_BOT_TRIGGER = ("mutual funds", "mf")
 MF_SESSION_TTL = 60 * 60 * 24
 
-class SafeCache:
-    def __init__(self, prefix: str, default_ttl: int):
-        self.prefix = prefix
-        self.default_ttl = default_ttl
-    def get(self, key: str):
-        from django.core.cache import cache
-        return cache.get(self.prefix + key)
-    def set(self, key: str, value, timeout: int = None):
-        from django.core.cache import cache
-        cache.set(self.prefix + key, value, timeout or self.default_ttl)
-    def delete(self, key: str):
-        from django.core.cache import cache
-        cache.delete(self.prefix + key)
-
+# Uses the DB-backed SafeCache defined at the top of this module
 mf_sessions = SafeCache(prefix="mf_sess:", default_ttl=MF_SESSION_TTL)
 
 def mf_get_session(phone: str, create: bool = True) -> dict | None:

@@ -468,6 +468,17 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
     )
     inbound_msg_id = db_msg.id if db_msg else None
 
+    def _send_bot_error_fallback():
+        try:
+            fallback_text = (
+                "Sorry, something went wrong while processing your request. "
+                "Please try again or send *hi* to restart."
+            )
+            _send(raw_phone, fallback_text)
+            _save_reply(inbound_msg_id, fallback_text)
+        except Exception as fb_err:
+            logger.exception("Failed to send error fallback to %s: %s", raw_phone, fb_err)
+
     # ── Dispatch ──────────────────────────────────────────────────────────
     if go_industry:
         logger.info("[Webhook/JMS] → INDUSTRY BOT for %s", raw_phone)
@@ -480,6 +491,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _process_meta_message(msg, value)
         except Exception as e:
             logger.exception("Industry bot error: %s", e)
+            _send_bot_error_fallback()
 
     elif go_jaivik:
         logger.info("[Webhook/JMS] → JAIVIK BOT for %s", raw_phone)
@@ -487,6 +499,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _handle_jaivik_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, client_name=client_name)
         except Exception as e:
             logger.exception("Jaivik bot error: %s", e)
+            _send_bot_error_fallback()
             
     elif go_mf:
         logger.info("[Webhook/JMS] → MUTUAL FUNDS BOT for %s", raw_phone)
@@ -494,6 +507,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _handle_mf_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, raw_msg=msg)
         except Exception as e:
             logger.exception("Mutual Funds bot error: %s", e)
+            _send_bot_error_fallback()
             
     elif go_wa:
         logger.info("[Webhook/JMS] → WHATSAPP BOT for %s", raw_phone)
@@ -501,6 +515,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _handle_wa_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id)
         except Exception as e:
             logger.exception("WhatsApp bot error: %s", e)
+            _send_bot_error_fallback()
             
     elif go_navratri:
         logger.info("[Webhook/JMS] → NAVRATRI 2-WAY for %s", raw_phone)
@@ -588,6 +603,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _handle_shopify_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, raw_msg=msg)
         except Exception as e:
             logger.exception("Shopify bot error: %s", e)
+            _send_bot_error_fallback()
 
     elif go_hotel:
         logger.info("[Webhook/JMS] → HOTEL BOT for %s", raw_phone)
@@ -595,6 +611,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _handle_hotel_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, raw_msg=msg, client_name=client_name)
         except Exception as e:
             logger.exception("Hotel bot error: %s", e)
+            _send_bot_error_fallback()
 
     elif go_mody:
         logger.info("[Webhook/JMS] → MODY TOYOTA BOT for %s", raw_phone)
@@ -602,6 +619,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _handle_mody_bot(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id, raw_msg=msg, client_name=client_name)
         except Exception as e:
             logger.exception("Mody Toyota bot error: %s", e)
+            _send_bot_error_fallback()
             
     elif go_jms:
         logger.info("[Webhook/JMS] → JMS-TECH BOT for %s", raw_phone)
@@ -609,6 +627,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
             _jms_handle_message(raw_phone, text, phone_number_id, inbound_msg_id=inbound_msg_id)
         except Exception as e:
             logger.exception("JMS-Tech bot error: %s", e)
+            _send_bot_error_fallback()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
