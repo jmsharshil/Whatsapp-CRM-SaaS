@@ -1273,15 +1273,30 @@ class TemplateListCreateView(APIView):
         if err:
             return Response(err, status=400)
 
-        templates = Template.objects.filter(organization=org)
+        templates = Template.objects.filter(organization=org).order_by("-created_at")
 
         # optional filter by status
         status_filter = request.query_params.get("status")
         if status_filter:
             templates = templates.filter(status=status_filter.upper())
 
+        # ── Pagination ────────────────────────────────────────────────────────
+        try:
+            page_num = max(1, int(request.query_params.get("page", 1)))
+        except (TypeError, ValueError):
+            page_num = 1
+
+        try:
+            page_size = int(request.query_params.get("page_size", 20))
+            page_size = max(1, min(page_size, 100))
+        except (TypeError, ValueError):
+            page_size = 20
+
+        paginator = Paginator(templates, page_size)
+        page = paginator.get_page(page_num)
+
         results = []
-        for t in templates:
+        for t in page.object_list:
             results.append({
                 "id":           t.id,
                 "name":         t.name,
@@ -1300,7 +1315,25 @@ class TemplateListCreateView(APIView):
                 "updated_at":   t.updated_at.isoformat(),
             })
 
-        return Response({"count": len(results), "results": results})
+        base_url = request.build_absolute_uri(request.path)
+
+        def make_url(p):
+            if p is None:
+                return None
+            params = request.query_params.copy()
+            params["page"] = p
+            params["page_size"] = page_size
+            return f"{base_url}?{params.urlencode()}"
+
+        return Response({
+            "count": paginator.count,
+            "page": page.number,
+            "page_size": page_size,
+            "total_pages": paginator.num_pages,
+            "next": make_url(page.next_page_number() if page.has_next() else None),
+            "previous": make_url(page.previous_page_number() if page.has_previous() else None),
+            "results": results,
+        })
 
     # ── POST /api/templates/ ─────────────────────────────────────────────────
     def post(self, request):
