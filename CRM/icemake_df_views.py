@@ -1000,9 +1000,10 @@ class IceMakeDFDataAPIView(APIView):
                                         day_extracted_td["city"] = curr_text
                                     elif any(w in prev_text for w in ["pincode", "postal pincode", "ice_support_ask_pincode"]):
                                         day_extracted_td["pincode"] = curr_text
-                                    elif any(w in prev_text for w in ["registered 10-digit mobile", "at least 10 digits", "registered phone number", "ice_support_ask_number"]):
-                                        day_extracted_td["registered_mobile"] = curr_text
-                                        day_extracted_td["mobile"] = curr_text
+                                    elif "registered_number_confirmation" not in prev_text and any(w in prev_text for w in ["registered 10-digit mobile", "at least 10 digits", "registered phone number", "ice_support_ask_number"]):
+                                        if curr_text.lower() not in ("yes", "no"):
+                                            day_extracted_td["registered_mobile"] = curr_text
+                                            day_extracted_td["mobile"] = curr_text
                                     elif any(w in prev_text for w in ["select your complaint type", "icemake_complaint_", "icemake_complaint"]):
                                         day_extracted_td["complaint_type"] = curr_text
                                     elif any(w in prev_text for w in ["model number", "enter a valid model number", "ice_support_ask_model_number"]):
