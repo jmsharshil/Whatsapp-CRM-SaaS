@@ -5813,7 +5813,7 @@ def _handle_lk_bot(
                                 f"🖼️ Please check the attached image and proceed accordingly."
                             )
                             if image_url:
-                                template_body = f"{image_url}\n\n{template_body}"
+                                template_body = f"[IMAGE] {image_url}\n\n{template_body}"
                             Message.objects.create(
                                 customer=karigar_cust,
                                 conversation=karigar_conv,

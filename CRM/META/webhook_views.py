@@ -469,9 +469,25 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
         if contacts
         else ""
     )
+    saved_content = text
+    if msg_type in ["image", "video", "audio", "document", "sticker"]:
+        try:
+            media_id = msg.get(msg_type, {}).get("id")
+            caption = msg.get(msg_type, {}).get("caption", "").strip()
+            w_acc = WABAAccount.objects.filter(phone_number_id=phone_number_id).first() if phone_number_id else None
+            token = (w_acc.access_token if (w_acc and w_acc.access_token) else None) or os.getenv("WHATSAPP_TOKEN")
+            dl_url = download_insight_media_from_whatsapp(media_id, token) if (media_id and token) else ""
+            prefix = f"[{msg_type.upper()}]"
+            saved_content = f"{prefix} {dl_url}" if dl_url else prefix
+            if caption:
+                saved_content = f"{saved_content}\n{caption}"
+        except Exception as media_err:
+            logger.warning("[Webhook/JMS] Media download failed for %s: %s", raw_phone, media_err)
+            saved_content = text or f"[{msg_type.upper()}]"
+
     db_msg = save_message(
         phone=raw_phone,
-        content=text,
+        content=saved_content,
         reply_of=None,
         client_name=client_name,
         phone_number_id=phone_number_id,
