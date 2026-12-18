@@ -5790,6 +5790,43 @@ def _handle_lk_bot(
                     )
 
                     if send_res:
+                        # Save outbound template message in Karigar's CRM chat
+                        try:
+                            clean_k_phone = karigar_phone.lstrip("+")
+                            karigar_cust = Customer.objects.filter(
+                                Q(phone=clean_k_phone) | Q(phone=f"+{clean_k_phone}") | Q(phone=clean_k_phone[-10:])
+                            ).first()
+                            if not karigar_cust:
+                                karigar_cust = Customer.objects.create(
+                                    phone=f"+{clean_k_phone}",
+                                    name=matched_name,
+                                )
+                            karigar_conv, _ = Conversation.objects.get_or_create(
+                                customer=karigar_cust,
+                                phone_number_id=phone_number_id,
+                            )
+                            image_url = session.get("image_url")
+                            template_body = (
+                                f"Hello {clean_name} 👋,\n\n"
+                                f"You have been assigned a new task. 📋\n\n"
+                                f"Task / Specification:\n{clean_spec}\n\n"
+                                f"🖼️ Please check the attached image and proceed accordingly."
+                            )
+                            if image_url:
+                                template_body = f"{image_url}\n\n{template_body}"
+                            Message.objects.create(
+                                customer=karigar_cust,
+                                conversation=karigar_conv,
+                                content=f"[Template: {KARIGAR_TEMPLATE_NAME}]\n\n{template_body}",
+                                direction="outbound",
+                                message_type="template",
+                                template_name=KARIGAR_TEMPLATE_NAME,
+                                status="sent",
+                                client_name="LK Jewels Bot",
+                            )
+                        except Exception as db_err:
+                            logger.warning("[LK BOT] Could not record karigar template in CRM for %s: %s", karigar_phone, db_err)
+
                         lk_sessions.set(phone, {"stage": "awaiting_image"})
                         _reply(
                             f"*Task Approved & Dispatched*\n\n"
@@ -5818,10 +5855,18 @@ def _handle_lk_bot(
                 _reply("Unable to process the image. Please share the *Design Image* again.")
                 return
 
+            image_url = None
+            inbound_obj = Message.objects.filter(id=inbound_msg_id).first() if inbound_msg_id else None
+            if inbound_obj and inbound_obj.content:
+                url_match = re.search(r"https?://\S+", inbound_obj.content)
+                if url_match:
+                    image_url = url_match.group(0)
+
             if caption:
                 lk_sessions.set(phone, {
                     "stage": "awaiting_karigar",
                     "media_id": media_id,
+                    "image_url": image_url,
                     "specification": caption,
                     "karigar_name": "",
                 })
@@ -5830,6 +5875,7 @@ def _handle_lk_bot(
                 lk_sessions.set(phone, {
                     "stage": "awaiting_specification",
                     "media_id": media_id,
+                    "image_url": image_url,
                     "specification": "",
                     "karigar_name": "",
                 })
