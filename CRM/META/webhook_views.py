@@ -333,7 +333,7 @@ def _handle_jms_internal_message(msg: dict, value: dict, phone_number_id: str = 
     # ── Extract text ──────────────────────────────────────────────────────
     msg_type = msg.get("type", "")
     text = _extract_text_for_routing(msg)
-    if not text and msg_type not in ["image", "location"]:
+    if not text and msg_type not in ["image", "video", "audio", "document", "sticker", "location"]:
         return
     text = text or ""
 
