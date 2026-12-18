@@ -2817,7 +2817,7 @@ def global_search(request):
 # ═════════════════════════════════════════════════════════════════════════════
 
 MF_BOT_TRIGGER = ("mutual funds", "mf")
-MF_SESSION_TTL = 60 * 60 * 24
+MF_SESSION_TTL = 60 * 30  # 30 minutes
 
 # Uses the DB-backed SafeCache defined at the top of this module
 mf_sessions = SafeCache(prefix="mf_sess:", default_ttl=MF_SESSION_TTL)
@@ -2875,7 +2875,7 @@ def _handle_mf_bot(phone: str, text: str, phone_number_id: str = None, inbound_m
 
     # Welcome Menu
     if text_lower in MF_BOT_TRIGGER:
-        session["stage"] = "active"
+        session["stage"] = "awaiting_search_query"
         session["company"] = ""
         session["last_scheme_context"] = None
         session["history"] = []
@@ -2971,7 +2971,7 @@ def _handle_mf_bot(phone: str, text: str, phone_number_id: str = None, inbound_m
         selected_category = interactive_id.replace("category_", "")
         
         if selected_category.lower() == "other":
-            session["stage"] = "active"
+            session["stage"] = "awaiting_search_query"
             mf_save_session(session)
             msg = "Please type the specific mutual fund name or category you are looking for:"
             send_text(phone, msg)
@@ -3052,10 +3052,10 @@ def _handle_mf_bot(phone: str, text: str, phone_number_id: str = None, inbound_m
             send_text(phone, f"Error: {str(e)}")
         return
 
-    # Direct Search (Fallback for any unhandled text/interactive)
-
-    if text_lower and not interactive_id:
+    # Direct Search (only when explicitly expecting a search query)
+    if stage == "awaiting_search_query" and text_lower and not interactive_id:
         session["last_query"] = text_lower
+        session["stage"] = "active"
         mf_save_session(session)
         _mf_search_and_send(phone, text_lower, inbound_msg_id)
         return
