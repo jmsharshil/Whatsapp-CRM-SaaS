@@ -3299,11 +3299,11 @@ def jaivik_campaign_view(request):
         
         # Hardcode fixed Meta template names per type
         TEMPLATE_NAME_MAP = {
-            "image": "image",
-            "video": "video",
+            "image": "image_",
+            "video": "video_",
             "document": "document"
         }
-        meta_template_name = TEMPLATE_NAME_MAP.get(media_type, "image")
+        meta_template_name = TEMPLATE_NAME_MAP.get(media_type, "image_")
         meta_language_code = request.POST.get("language_code") or "en"
         media_url_input = request.POST.get("media_url", "").strip()
         doc_filename = request.POST.get("document_filename", "").strip()
