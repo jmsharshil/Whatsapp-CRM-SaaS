@@ -40,13 +40,59 @@ admin.site.register(User, CustomUserAdmin)
 admin.site.register(EmailVerificationCode)
 admin.site.register(Organization)
 admin.site.register(OrganizationMember)
-admin.site.register(WABAAccount)
-admin.site.register(ClientAccount)
+class WABAAccountAdmin(admin.ModelAdmin):
+    list_display = ['organization', 'waba_id', 'phone_number_id', 'phone_number', 'status', 'has_token', 'updated_at']
+    list_filter = ['status']
+    search_fields = ['organization__name', 'waba_id', 'phone_number_id', 'phone_number']
+
+    @admin.display(boolean=True, description='Token Set')
+    def has_token(self, obj):
+        return bool(obj.access_token and obj.access_token.strip())
+
+
+class ClientAccountAdmin(admin.ModelAdmin):
+    list_display = ['name', 'email', 'tech_provider', 'phone_number_id', 'phone_number', 'status', 'has_token', 'updated_at']
+    list_filter = ['status', 'tech_provider']
+    search_fields = ['name', 'email', 'waba_id', 'phone_number_id', 'phone_number']
+
+    @admin.display(boolean=True, description='Token Set')
+    def has_token(self, obj):
+        return bool(obj.access_token and obj.access_token.strip())
+
+
+class TemplateAdmin(admin.ModelAdmin):
+    list_display = ['name', 'organization', 'category', 'language', 'status', 'is_active', 'updated_at']
+    list_filter = ['status', 'category', 'language', 'is_active', 'organization']
+    search_fields = ['name', 'template_id', 'organization__name']
+
+
+admin.site.register(WABAAccount, WABAAccountAdmin)
+admin.site.register(ClientAccount, ClientAccountAdmin)
 admin.site.register(ClientMember)
-admin.site.register(Template)
+admin.site.register(Template, TemplateAdmin)
 admin.site.register(ConversationState)
-admin.site.register(Campaign)
-admin.site.register(CampaignRecipient)
+class CampaignAdmin(admin.ModelAdmin):
+    list_display = ['id', 'name', 'organization', 'template_name', 'status', 'scheduled_at', 'total_count', 'sent_count', 'failed_count', 'created_at']
+    list_filter = ['status', 'organization', 'scheduled_at', 'created_at']
+    search_fields = ['name', 'template_name', 'organization__name']
+    ordering = ['-created_at']
+    actions = ['stop_selected_campaigns']
+
+    @admin.action(description='Stop selected scheduled/running campaigns')
+    def stop_selected_campaigns(self, request, queryset):
+        updated = queryset.exclude(status__in=['completed', 'failed']).update(status='stopped')
+        self.message_user(request, f"Stopped {updated} campaign(s). Queued/running batches will halt automatically.")
+
+
+class CampaignRecipientAdmin(admin.ModelAdmin):
+    list_display = ['id', 'campaign', 'phone_number', 'status', 'meta_message_id', 'sent_at']
+    list_filter = ['status', 'campaign']
+    search_fields = ['phone_number', 'meta_message_id', 'campaign__name']
+    ordering = ['-id']
+
+
+admin.site.register(Campaign, CampaignAdmin)
+admin.site.register(CampaignRecipient, CampaignRecipientAdmin)
 
 admin.site.register(WhatsAppMessage)
 admin.site.register(WhatsAppSession)

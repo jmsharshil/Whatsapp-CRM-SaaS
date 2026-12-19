@@ -3343,13 +3343,46 @@ def jaivik_campaign_view(request):
             contacts = JaivikContact.objects.all()
         count = 0
         errors = []
+        import base64
+        from .jaivik_views import JAIVIK_PHONE_NUMBER_ID
+        from CRM.models import ClientAccount, WABAAccount
 
-        from CRM.models import Message
+        # Enforce strict multi-tenant security: Jaivik must have its own DB access_token
+        jaivik_phone_id = str(JAIVIK_PHONE_NUMBER_ID or "1232951769906831").strip()
+        has_jaivik_token = (
+            ClientAccount.objects.filter(phone_number_id=jaivik_phone_id)
+            .exclude(access_token__isnull=True)
+            .exclude(access_token="")
+            .exists()
+            or WABAAccount.objects.filter(phone_number_id=jaivik_phone_id)
+            .exclude(access_token__isnull=True)
+            .exclude(access_token="")
+            .exists()
+        )
+        if not has_jaivik_token:
+            err_msg = "No WhatsApp access token found for Jaivik account in database."
+            if is_api:
+                return JsonResponse({"error": err_msg}, status=400)
+            messages.error(request, err_msg)
+            return redirect('/jaivik-template/?step=campaignTab#campaignTab')
 
-        def process_contact(contact):
+        conn_str = (
+            os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
+            or os.environ.get("DEPLOYMENT_STORAGE_CONNECTION_STRING")
+            or ""
+        ).strip()
+        queue_name = (os.environ.get("AZURE_QUEUE_NAME") or "whatsapp-campaigns").strip()
+        if not conn_str:
+            err_msg = "Campaign queue is not configured (AZURE_STORAGE_CONNECTION_STRING missing)."
+            if is_api:
+                return JsonResponse({"error": err_msg}, status=500)
+            messages.error(request, err_msg)
+            return redirect('/jaivik-template/?step=campaignTab#campaignTab')
+
+        # 1. Prepare components & create Pending history records
+        prepared_entries = []
+        for contact in contacts:
             try:
-                # 1. Determine header component depending on media type
-                header_component = None
                 if media_type == "video":
                     v_url = direct_media_url
                     if not v_url:
@@ -3370,114 +3403,165 @@ def jaivik_campaign_view(request):
                         "parameters": [{"type": "document", "document": doc_obj}]
                     }
                 else:
-                    # Default: Dynamic personalized image
                     if direct_media_url:
                         img_url = direct_media_url
                     else:
-                        local_template = JaivikTemplate.objects.get(id=active_template.id)
-                        img_url = generate_jaivik_image(contact, local_template)
+                        img_url = generate_jaivik_image(contact, active_template)
                     header_component = {
                         "type": "header",
                         "parameters": [{"type": "image", "image": {"link": img_url}}]
                     }
 
-                body_component = {"type": "body", "parameters": [{"type": "text", "text": contact.name.strip()}]}
+                body_component = {
+                    "type": "body",
+                    "parameters": [{"type": "text", "text": (contact.name or "").strip() or "Customer"}]
+                }
                 components = [header_component, body_component]
-                
-                success, msg_id, send_err = jaivik_send_template(
-                    to=contact.phone,
-                    template_name=meta_template_name,
-                    language_code=meta_language_code,
-                    components=components
-                )
 
-                if not success:
-                    raise Exception(send_err or "Meta send failed")
-
-                # Track in Message model for webhook delivery status updates (sent, delivered, read, failed)
-                raw_phone = contact.phone if contact.phone.startswith("+") else f"+{contact.phone}"
-                db_msg = None
-                if msg_id:
-                    try:
-                        from CRM.models import Customer, Conversation, ClientAccount
-                        customer_obj, _ = Customer.objects.get_or_create(phone=raw_phone, defaults={'name': contact.name or raw_phone})
-                        client_account_obj = ClientAccount.objects.filter(phone_number_id="1232951769906831").first()
-                        conv_obj, _ = Conversation.objects.get_or_create(
-                            customer=customer_obj,
-                            phone_number_id="1232951769906831",
-                            defaults={'client': client_account_obj}
-                        )
-                        db_msg = Message.objects.create(
-                            conversation=conv_obj,
-                            client=client_account_obj,
-                            customer=customer_obj,
-                            direction="outbound",
-                            status="sent",
-                            message_type="template",
-                            template_name=meta_template_name,
-                            meta_message_id=msg_id,
-                            content=f"Jaivik Campaign ({media_type}): {meta_template_name} to {contact.name}"
-                        )
-                    except Exception as me:
-                        logger.warning(f"Could not create Message record: {me}")
-
-                # Save history record with wamid in error_message/metadata field so no schema change is required
-                local_tmpl = None
-                if active_template:
-                    try:
-                        local_tmpl = JaivikTemplate.objects.get(id=active_template.id)
-                    except:
-                        pass
-
-                wamid_tag = f"wamid:{msg_id}" if msg_id else ""
                 history_rec = JaivikCampaignHistory.objects.create(
                     contact=contact,
                     phone=contact.phone,
                     name=contact.name,
-                    template=local_tmpl,
+                    template=active_template,
                     campaign_run_id=run_id,
-                    status="Sent",
-                    error_message=wamid_tag
+                    status="Pending",
+                    error_message="",
                 )
-                return True, None
+                prepared_entries.append({
+                    "history_id": history_rec.id,
+                    "phone": contact.phone,
+                    "components": components,
+                })
             except Exception as e:
-                print(f"Error sending campaign to {contact.phone}: {str(e)}")
-                fail_template = active_template
+                logger.warning("Error preparing Jaivik campaign contact %s: %s", contact.phone, e)
                 JaivikCampaignHistory.objects.create(
                     contact=contact,
                     phone=contact.phone,
                     name=contact.name,
-                    template=fail_template,
+                    template=active_template,
                     campaign_run_id=run_id,
                     status="Failed",
-                    error_message=str(e)
+                    error_message=str(e)[:500],
                 )
-                return False, {"phone": contact.phone, "error": str(e)}
+                errors.append({"phone": contact.phone, "error": str(e)})
 
-        import concurrent.futures
-        from django.db import close_old_connections
-        
-        def process_contact_wrapper(contact):
-            close_old_connections()
-            try:
-                return process_contact(contact)
-            finally:
-                close_old_connections()
+        if not prepared_entries:
+            if is_api:
+                return JsonResponse({"success": False, "campaign_run_id": run_id, "errors": errors}, status=400)
+            messages.error(request, "Failed to prepare any contacts for the campaign.")
+            return redirect('/jaivik-template/?step=analyticsTab#analyticsTab')
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-            futures = [executor.submit(process_contact_wrapper, contact) for contact in contacts]
-            for future in concurrent.futures.as_completed(futures):
-                success, error = future.result()
-                if success:
-                    count += 1
-                else:
-                    errors.append(error)
-                
+        # 2. Split into size-safe batches (max 50 recipients / 40 KB per message)
+        max_batch_size = int(os.environ.get("AZURE_CAMPAIGN_BATCH_SIZE", "50"))
+        max_payload_bytes = 40_000
+        raw_batches = []
+        current_batch = []
+        base_size = 300
+        current_size = base_size
+
+        for entry in prepared_entries:
+            entry_size = len(json.dumps(entry).encode("utf-8")) + 2
+            if current_batch and (
+                len(current_batch) >= max_batch_size
+                or current_size + entry_size > max_payload_bytes
+            ):
+                raw_batches.append(current_batch)
+                current_batch = []
+                current_size = base_size
+            current_batch.append(entry)
+            current_size += entry_size
+        if current_batch:
+            raw_batches.append(current_batch)
+
+        # 3. Push batches to Azure Storage Queue (NO access_token in payload)
+        queued_batches = 0
+        queued_history_ids = set()
+        try:
+            from azure.storage.queue import QueueClient
+
+            queue_client = QueueClient.from_connection_string(conn_str, queue_name)
+            total_batches = len(raw_batches)
+            for idx, batch_recipients in enumerate(raw_batches, start=1):
+                payload = {
+                    "campaign_type": "jaivik",
+                    "campaign_run_id": run_id,
+                    "waba_phone_number_id": jaivik_phone_id,
+                    "template_name": meta_template_name,
+                    "language_code": meta_language_code,
+                    "batch_index": idx,
+                    "total_batches": total_batches,
+                    "recipients": batch_recipients,
+                }
+                encoded_msg = base64.b64encode(
+                    json.dumps(payload).encode("utf-8")
+                ).decode("utf-8")
+                queue_client.send_message(encoded_msg)
+                queued_batches += 1
+                for r in batch_recipients:
+                    queued_history_ids.add(r["history_id"])
+        except Exception as e:
+            logger.exception("Failed to queue Jaivik campaign %s to Azure Storage Queue", run_id)
+            unqueued_ids = [
+                r["history_id"] for r in prepared_entries if r["history_id"] not in queued_history_ids
+            ]
+            if unqueued_ids:
+                JaivikCampaignHistory.objects.filter(id__in=unqueued_ids).update(
+                    status="Failed",
+                    error_message=f"Queue Error: {str(e)[:500]}",
+                )
+            if is_api:
+                return JsonResponse(
+                    {
+                        "success": False,
+                        "error": f"Failed to queue Jaivik campaign: {str(e)}",
+                        "campaign_run_id": run_id,
+                        "batches_queued": queued_batches,
+                    },
+                    status=500,
+                )
+            messages.error(request, f"Failed to queue campaign: {str(e)}")
+            return redirect('/jaivik-template/?step=analyticsTab#analyticsTab')
+
+        count = len(queued_history_ids)
         if is_api:
-            return JsonResponse({"success": True, "campaign_run_id": run_id, "sent_count": count, "errors": errors if errors else None})
-            
-        messages.success(request, f"Campaign successfully sent to {count} contacts!")
+            return JsonResponse(
+                {
+                    "success": True,
+                    "campaign_run_id": run_id,
+                    "queued_count": count,
+                    "batches_queued": queued_batches,
+                    "status": "queued",
+                    "message": "Campaign launched! Messages are being sent in the background.",
+                    "errors": errors if errors else None,
+                },
+                status=202,
+            )
+
+        messages.success(
+            request,
+            f"Campaign launched! Messages are being sent to {count} contacts in the background.",
+        )
         return redirect('/jaivik-template/?step=analyticsTab#analyticsTab')
+
+        # ── LEGACY THREADING IMPLEMENTATION (COMMENTED OUT — REPLACED BY AZURE QUEUE) ──
+        # import concurrent.futures
+        # from django.db import close_old_connections
+        #
+        # def process_contact_wrapper(contact):
+        #     close_old_connections()
+        #     try:
+        #         return process_contact(contact)
+        #     finally:
+        #         close_old_connections()
+        #
+        # with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        #     futures = [executor.submit(process_contact_wrapper, contact) for contact in contacts]
+        #     for future in concurrent.futures.as_completed(futures):
+        #         success, error = future.result()
+        #         if success:
+        #             count += 1
+        #         else:
+        #             errors.append(error)
         
     if is_api:
         return JsonResponse({"error": "Method not allowed"}, status=405)

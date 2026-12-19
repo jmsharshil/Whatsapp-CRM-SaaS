@@ -326,6 +326,7 @@ class Campaign(models.Model):
     """
 
     STATUS_CHOICES = [
+        ("scheduled", "Scheduled"),
         ("queued",    "Queued"),
         ("running",   "Running"),
         ("completed", "Completed"),
@@ -336,6 +337,7 @@ class Campaign(models.Model):
     template = models.ForeignKey(Template, on_delete=models.SET_NULL, null=True, related_name="campaigns")
     name = models.CharField(max_length=255)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="queued")
+    scheduled_at = models.DateTimeField(null=True, blank=True)
     # Snapshot of template name at send time (template may be deleted later)
     template_name = models.CharField(max_length=255, blank=True)
     # Variables supplied by the user: {"1": "Hello", "2": "Promo"}

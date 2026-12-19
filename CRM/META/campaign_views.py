@@ -37,6 +37,9 @@ Meta Cloud API reference:
   }
 """
 
+import base64
+import json
+import os
 import re
 import requests
 import logging
@@ -51,6 +54,91 @@ from CRM.views import _get_org_and_waba
 logger = logging.getLogger(__name__)
 
 META_GRAPH_VERSION = "v19.0"
+AZURE_CAMPAIGN_BATCH_SIZE = int(os.environ.get("AZURE_CAMPAIGN_BATCH_SIZE", "50"))
+AZURE_QUEUE_MAX_PAYLOAD_BYTES = 40_000  # Safe limit below Azure Queue's 64 KB base64 cap
+
+
+def _resolve_campaign_token(waba) -> str | None:
+    """
+    Strict multi-tenant token resolution (NO fallback to global token for clients):
+    - If waba.phone_number_id matches WHATSAPP_PHONE_NUMBER_ID (Tech Provider),
+      use WHATSAPP_TOKEN from .env.
+    - For all other phone_number_ids (clients), ONLY use waba.access_token.
+    """
+    waba_phone_id = str(getattr(waba, "phone_number_id", "") or "").strip()
+    tech_provider_phone_id = (os.environ.get("WHATSAPP_PHONE_NUMBER_ID") or "").strip()
+
+    if waba_phone_id and tech_provider_phone_id and waba_phone_id == tech_provider_phone_id:
+        permanent_token = (os.environ.get("WHATSAPP_TOKEN") or "").strip()
+        return permanent_token or None
+
+    waba_token = (getattr(waba, "access_token", None) or "").strip()
+    return waba_token or None
+
+
+def _build_queue_batches(
+    campaign_id: int,
+    organization_id: int,
+    waba_phone_number_id: str,
+    template_name: str,
+    language_code: str,
+    default_components: list,
+    recipient_entries: list[dict],
+    max_batch_size: int = AZURE_CAMPAIGN_BATCH_SIZE,
+) -> list[dict]:
+    """
+    Split recipient entries into size-safe batches so each Azure Queue message
+    stays well under the 64 KB base64 limit and each Azure Function invocation
+    finishes well within the Consumption plan timeout.
+    """
+    raw_batches = []
+    current_batch = []
+
+    base_payload = {
+        "campaign_id": campaign_id,
+        "organization_id": organization_id,
+        "waba_phone_number_id": waba_phone_number_id,
+        "template_name": template_name,
+        "language_code": language_code,
+        "default_components": default_components,
+        "batch_index": 0,
+        "total_batches": 0,
+        "recipients": [],
+    }
+    base_size = len(json.dumps(base_payload).encode("utf-8"))
+    current_size = base_size
+
+    for entry in recipient_entries:
+        entry_size = len(json.dumps(entry).encode("utf-8")) + 2
+        if current_batch and (
+            len(current_batch) >= max_batch_size
+            or current_size + entry_size > AZURE_QUEUE_MAX_PAYLOAD_BYTES
+        ):
+            raw_batches.append(current_batch)
+            current_batch = []
+            current_size = base_size
+
+        current_batch.append(entry)
+        current_size += entry_size
+
+    if current_batch:
+        raw_batches.append(current_batch)
+
+    total_batches = len(raw_batches)
+    payloads = []
+    for idx, batch_recipients in enumerate(raw_batches, start=1):
+        payloads.append({
+            "campaign_id": campaign_id,
+            "organization_id": organization_id,
+            "waba_phone_number_id": waba_phone_number_id,
+            "template_name": template_name,
+            "language_code": language_code,
+            "default_components": default_components,
+            "batch_index": idx,
+            "total_batches": total_batches,
+            "recipients": batch_recipients,
+        })
+    return payloads
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -331,25 +419,52 @@ class CampaignListCreateView(APIView):
         # Phone numbers might be stringified if sent via FormData
         phone_numbers_raw = data.get("phone_numbers", [])
         if isinstance(phone_numbers_raw, str):
-            import json
             try:
                 phone_numbers = json.loads(phone_numbers_raw)
-            except:
+            except Exception:
                 phone_numbers = []
         else:
             phone_numbers = phone_numbers_raw
             
         variables_raw = data.get("variables") or {}
         if isinstance(variables_raw, str):
-            import json
             try:
                 variables = json.loads(variables_raw)
-            except:
+            except Exception:
                 variables = {}
         else:
             variables = variables_raw
             
         media_file = request.FILES.get("media_file")
+        scheduled_at_raw = (request.data.get("scheduled_at") or "").strip()
+        scheduled_dt = None
+        visibility_timeout = 0
+
+        if scheduled_at_raw:
+            from django.utils.dateparse import parse_datetime
+            parsed_dt = parse_datetime(scheduled_at_raw)
+            if not parsed_dt:
+                return Response(
+                    {"error": "'scheduled_at' must be a valid ISO-8601 datetime (e.g. 2026-12-20T15:30:00+05:30)."},
+                    status=400,
+                )
+            if timezone.is_naive(parsed_dt):
+                parsed_dt = timezone.make_aware(parsed_dt, timezone.get_current_timezone())
+
+            delay_seconds = int((parsed_dt - timezone.now()).total_seconds())
+            if delay_seconds <= 0:
+                return Response(
+                    {"error": "'scheduled_at' must be in the future."},
+                    status=400,
+                )
+            # Azure Storage Queue supports visibility_timeout up to 7 days (604,800s)
+            if delay_seconds > 604_800:
+                return Response(
+                    {"error": "Campaigns can be scheduled up to 7 days in advance."},
+                    status=400,
+                )
+            scheduled_dt = parsed_dt
+            visibility_timeout = delay_seconds
 
         if not name:
             return Response({"error": "'name' is required."}, status=400)
@@ -413,8 +528,10 @@ class CampaignListCreateView(APIView):
                 status=400,
             )
 
-        # Enforce strict multi-tenant isolation: client must have their own access token
-        token = getattr(waba, "access_token", None)
+        # Enforce strict multi-tenant isolation:
+        # Clients MUST use their own access_token. Global WHATSAPP_TOKEN is ONLY
+        # allowed for the Tech Provider phone_number_id configured in .env.
+        token = _resolve_campaign_token(waba)
         if not token:
             return Response(
                 {"error": "No WhatsApp access token found for your organization. Please connect via Embedded Signup."},
@@ -430,6 +547,7 @@ class CampaignListCreateView(APIView):
                 return Response({"error": "Failed to upload media file to Meta. Please try again."}, status=500)
 
         # ── 4. Create Campaign record ────────────────────────────────────────
+        initial_status = "scheduled" if scheduled_dt else "queued"
         campaign = Campaign.objects.create(
             organization=org,
             template=template,
@@ -437,185 +555,180 @@ class CampaignListCreateView(APIView):
             name=name,
             variables=variables,
             total_count=len(normalised),
-            status="running",
+            status=initial_status,
+            scheduled_at=scheduled_dt,
         )
 
         # ── 5. Bulk-create recipient rows ────────────────────────────────────
         recipient_objs = [
-            CampaignRecipient(campaign=campaign, phone_number=n)
+            CampaignRecipient(campaign=campaign, phone_number=n, status="pending")
             for n in normalised
         ]
         CampaignRecipient.objects.bulk_create(recipient_objs)
 
-        # ── 6. Push to Azure Storage Queue (COMMENTED OUT TEMPORARILY) ───────
-        """
+        # ── 6. Build template components & push batches to Azure Storage Queue ─
+        default_components = _build_template_components(template, variables)
+        recipients = list(
+            CampaignRecipient.objects.filter(campaign=campaign)
+            .order_by("id")
+            .only("id", "phone_number")
+        )
+
+        recipient_entries = []
+        for rec in recipients:
+            entry = {"id": rec.id, "phone": rec.phone_number}
+            rec_vars = recipient_vars_map.get(rec.phone_number)
+            if rec_vars:
+                merged_vars = {**variables, **rec_vars}
+                entry["components"] = _build_template_components(template, merged_vars)
+            recipient_entries.append(entry)
+
+        batch_payloads = _build_queue_batches(
+            campaign_id=campaign.id,
+            organization_id=org.id,
+            waba_phone_number_id=str(waba.phone_number_id),
+            template_name=template.name,
+            language_code=template.language,
+            default_components=default_components,
+            recipient_entries=recipient_entries,
+        )
+
+        # Security: NEVER include access_token in queue messages.
+        # The Azure Function resolves the client token securely from PostgreSQL.
+        conn_str = (
+            os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
+            or os.environ.get("DEPLOYMENT_STORAGE_CONNECTION_STRING")
+            or ""
+        ).strip()
+        queue_name = (os.environ.get("AZURE_QUEUE_NAME") or "whatsapp-campaigns").strip()
+
+        if not conn_str:
+            campaign.status = "failed"
+            campaign.error_log = "Queue Error: AZURE_STORAGE_CONNECTION_STRING is not configured."
+            campaign.save(update_fields=["status", "error_log", "updated_at"])
+            return Response(
+                {"error": "Campaign queue is not configured on the server."},
+                status=500,
+            )
+
+        queued_batches = 0
+        queued_recipient_ids = set()
         try:
             from azure.storage.queue import QueueClient
-            import json
-            import os
-            import base64
-            
-            # Configure these in your .env file
-            conn_str = os.environ.get("AZURE_STORAGE_CONNECTION_STRING")
-            queue_name = os.environ.get("AZURE_QUEUE_NAME", "whatsapp-campaigns")
-            
-            if not conn_str:
-                raise ValueError("AZURE_STORAGE_CONNECTION_STRING is not set in the environment.")
-                
+
             queue_client = QueueClient.from_connection_string(conn_str, queue_name)
-            
-            message_payload = {
-                "campaign_id": campaign.id,
-                "organization_id": org.id,
-                "waba_phone_number_id": waba.phone_number_id,
-                "token": token,
-                "template_name": template.name,
-                "language_code": template.language,
-            }
-            
-            # Azure queue expects base64 encoded strings by default
-            encoded_message = base64.b64encode(json.dumps(message_payload).encode('utf-8')).decode('utf-8')
-            queue_client.send_message(encoded_message)
-            
+
+            for payload in batch_payloads:
+                encoded_message = base64.b64encode(
+                    json.dumps(payload).encode("utf-8")
+                ).decode("utf-8")
+                if visibility_timeout > 0:
+                    queue_client.send_message(encoded_message, visibility_timeout=visibility_timeout)
+                else:
+                    queue_client.send_message(encoded_message)
+                queued_batches += 1
+                for r in payload["recipients"]:
+                    queued_recipient_ids.add(r["id"])
+
         except Exception as e:
-            logger.error(f"Failed to queue campaign {campaign.id} to Azure: {e}")
-            campaign.status = "failed"
-            campaign.error_log = f"Queue Error: {str(e)}"
-            campaign.save()
-            return Response({"error": "Failed to queue campaign for processing.", "detail": str(e)}, status=500)
-
-        return Response({
-            "id":            campaign.id,
-            "name":          campaign.name,
-            "template_name": campaign.template_name,
-            "status":        campaign.status,
-            "total_count":   campaign.total_count,
-            "message":       "Campaign successfully queued for background processing via Azure Worker.",
-            "created_at":    campaign.created_at.isoformat(),
-        }, status=202)
-        """
-
-        # ── 6. Default components (fallback if no per-recipient vars) ─────────
-        default_components = _build_template_components(template, variables)
-
-        # ── 7. Send to Meta concurrently (Threading) ─────────────────────────
-        sent_count   = 0
-        failed_count = 0
-        error_samples = []
-
-        recipients = CampaignRecipient.objects.filter(campaign=campaign).order_by("id")
-        
-        import concurrent.futures
-        from django.db import close_old_connections
-
-        def process_recipient(recipient):
-            close_old_connections()
-            try:
-                # If recipient has specific variables from CSV (e.g. name, order_id), merge them
-                rec_vars = recipient_vars_map.get(recipient.phone_number)
-                if rec_vars:
-                    merged_vars = {**variables, **rec_vars}
-                    recipient_components = _build_template_components(template, merged_vars)
-                else:
-                    recipient_components = default_components
-
-                success, msg_id, error_detail = _send_meta_template_message(
-                    phone_number_id=waba.phone_number_id,
-                    access_token=token,
-                    to_number=recipient.phone_number,
-                    template_name=template.name,
-                    language_code=template.language,
-                    components=recipient_components,
+            logger.exception("Failed to queue campaign %s to Azure Storage Queue", campaign.id)
+            unqueued_ids = [r.id for r in recipients if r.id not in queued_recipient_ids]
+            if unqueued_ids:
+                CampaignRecipient.objects.filter(id__in=unqueued_ids).update(
+                    status="failed",
+                    error_detail=f"Queue Error: {str(e)[:500]}",
                 )
-
-                if success:
-                    recipient.status         = "sent"
-                    recipient.meta_message_id = msg_id
-                    recipient.sent_at        = timezone.now()
-                    
-                    try:
-                        from CRM.models import Customer, Conversation, Message, ClientAccount
-                        
-                        normalized_phone = recipient.phone_number
-                        if not normalized_phone.startswith("+"):
-                            normalized_phone = f"+{normalized_phone}"
-                            
-                        customer_obj, _ = Customer.objects.get_or_create(
-                            phone=normalized_phone, 
-                            defaults={'name': normalized_phone}
-                        )
-                        client_account_obj = ClientAccount.objects.filter(phone_number_id=waba.phone_number_id).first()
-                        conv_obj, _ = Conversation.objects.get_or_create(
-                            customer=customer_obj, 
-                            phone_number_id=waba.phone_number_id, 
-                            defaults={'client': client_account_obj}
-                        )
-                        Message.objects.create(
-                            customer=customer_obj,
-                            client=client_account_obj,
-                            conversation=conv_obj,
-                            content=f"[Template: {template.name}]",
-                            direction='outbound',
-                            message_type='template',
-                            meta_message_id=msg_id,
-                            status='sent',
-                            reply_of='campaign'
-                        )
-                    except Exception as e:
-                        logger.error(f"Failed to log campaign message for {recipient.phone_number}: {e}")
-                else:
-                    recipient.status       = "failed"
-                    recipient.error_detail = error_detail
-                    logger.warning(
-                        "Campaign %s — failed to send to %s: %s",
-                        campaign.id, recipient.phone_number, error_detail,
-                    )
-
-                recipient.save()
-                return success, error_detail, recipient.phone_number
-            except Exception as e:
-                logger.error("Exception in campaign worker for %s: %s", recipient.phone_number, str(e))
-                try:
-                    recipient.status = "failed"
-                    recipient.error_detail = f"System Error: {str(e)}"
-                    recipient.save()
-                except:
-                    pass
-                return False, f"System Error: {str(e)}", recipient.phone_number
-            finally:
-                close_old_connections()
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-            futures = [executor.submit(process_recipient, recipient) for recipient in recipients]
-            for future in concurrent.futures.as_completed(futures):
-                success, error_detail, phone_number = future.result()
-                if success:
-                    sent_count += 1
-                else:
-                    failed_count += 1
-                    if len(error_samples) < 5:
-                        error_samples.append(f"{phone_number}: {error_detail}")
-
-        # ── 8. Finalise Campaign ─────────────────────────────────────────────
-        campaign.sent_count   = sent_count
-        campaign.failed_count = failed_count
-        campaign.error_log    = "\n".join(error_samples)
-        campaign.status       = "completed" if failed_count == 0 else (
-            "failed" if sent_count == 0 else "completed"
-        )
-        campaign.save()
+            campaign.failed_count = len(unqueued_ids)
+            campaign.status = "failed" if queued_batches == 0 else "running"
+            campaign.error_log = (
+                f"Queue Error after {queued_batches}/{len(batch_payloads)} batches: {str(e)[:1000]}"
+            )
+            campaign.save(update_fields=["status", "failed_count", "error_log", "updated_at"])
+            return Response(
+                {
+                    "error": "Failed to queue campaign for processing.",
+                    "detail": str(e),
+                    "batches_queued": queued_batches,
+                    "total_batches": len(batch_payloads),
+                },
+                status=500,
+            )
 
         return Response({
-            "id":            campaign.id,
-            "name":          campaign.name,
-            "template_name": campaign.template_name,
-            "status":        campaign.status,
-            "total_count":   campaign.total_count,
-            "sent_count":    sent_count,
-            "failed_count":  failed_count,
+            "id":                      campaign.id,
+            "name":                    campaign.name,
+            "template_name":           campaign.template_name,
+            "status":                  campaign.status,
+            "scheduled_at":            campaign.scheduled_at.isoformat() if campaign.scheduled_at else None,
+            "total_count":             campaign.total_count,
+            "batches_queued":          queued_batches,
             "invalid_numbers_skipped": len(invalid),
-            "created_at":    campaign.created_at.isoformat(),
-        }, status=201)
+            "message":                 (
+                f"Campaign scheduled for {campaign.scheduled_at.isoformat()}."
+                if campaign.scheduled_at
+                else "Campaign launched! Messages are being sent in the background."
+            ),
+            "created_at":              campaign.created_at.isoformat(),
+        }, status=202)
+
+        # ── LEGACY THREADING IMPLEMENTATION (COMMENTED OUT — REPLACED BY AZURE QUEUE) ──
+        # sent_count   = 0
+        # failed_count = 0
+        # error_samples = []
+        # recipients = CampaignRecipient.objects.filter(campaign=campaign).order_by("id")
+        # import concurrent.futures
+        # from django.db import close_old_connections
+        #
+        # def process_recipient(recipient):
+        #     close_old_connections()
+        #     try:
+        #         rec_vars = recipient_vars_map.get(recipient.phone_number)
+        #         if rec_vars:
+        #             merged_vars = {**variables, **rec_vars}
+        #             recipient_components = _build_template_components(template, merged_vars)
+        #         else:
+        #             recipient_components = default_components
+        #         success, msg_id, error_detail = _send_meta_template_message(
+        #             phone_number_id=waba.phone_number_id,
+        #             access_token=token,
+        #             to_number=recipient.phone_number,
+        #             template_name=template.name,
+        #             language_code=template.language,
+        #             components=recipient_components,
+        #         )
+        #         if success:
+        #             recipient.status = "sent"
+        #             recipient.meta_message_id = msg_id
+        #             recipient.sent_at = timezone.now()
+        #         else:
+        #             recipient.status = "failed"
+        #             recipient.error_detail = error_detail
+        #         recipient.save()
+        #         return success, error_detail, recipient.phone_number
+        #     except Exception as e:
+        #         recipient.status = "failed"
+        #         recipient.error_detail = f"System Error: {str(e)}"
+        #         recipient.save()
+        #         return False, f"System Error: {str(e)}", recipient.phone_number
+        #     finally:
+        #         close_old_connections()
+        #
+        # with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        #     futures = [executor.submit(process_recipient, recipient) for recipient in recipients]
+        #     for future in concurrent.futures.as_completed(futures):
+        #         success, error_detail, phone_number = future.result()
+        #         if success:
+        #             sent_count += 1
+        #         else:
+        #             failed_count += 1
+        #             if len(error_samples) < 5:
+        #                 error_samples.append(f"{phone_number}: {error_detail}")
+        #
+        # campaign.sent_count = sent_count
+        # campaign.failed_count = failed_count
+        # campaign.error_log = "\n".join(error_samples)
+        # campaign.status = "completed" if failed_count == 0 else ("failed" if sent_count == 0 else "completed")
+        # campaign.save()
 
 
 class CampaignDetailView(APIView):
@@ -680,6 +793,7 @@ class CampaignDetailView(APIView):
             "name":          campaign.name,
             "template_name": campaign.template_name,
             "status":        campaign.status,
+            "scheduled_at":  campaign.scheduled_at.isoformat() if campaign.scheduled_at else None,
             "total_count":   campaign.total_count,
             "sent_count":    campaign.sent_count,
             "failed_count":  campaign.failed_count,
@@ -687,4 +801,43 @@ class CampaignDetailView(APIView):
             "error_log":     campaign.error_log,
             "created_at":    campaign.created_at.isoformat(),
             "recipients":    recipient_data,
+        })
+
+    def patch(self, request, pk):
+        """
+        PATCH /api/campaigns/<id>/  → stop / cancel / pause a scheduled or running campaign
+        Body: { "status": "stopped" | "cancelled" | "paused" }
+        """
+        org, waba, err = _get_org_and_waba(request.user)
+        if err:
+            return Response(err, status=400)
+
+        try:
+            campaign = Campaign.objects.get(id=pk, organization=org)
+        except Campaign.DoesNotExist:
+            return Response({"error": "Campaign not found."}, status=404)
+
+        new_status = (request.data.get("status") or "").strip().lower()
+        allowed_halt_statuses = {"stopped", "cancelled", "paused"}
+        if new_status not in allowed_halt_statuses:
+            return Response(
+                {"error": "Only 'stopped', 'cancelled', or 'paused' status updates are allowed."},
+                status=400,
+            )
+
+        if campaign.status in ("completed", "failed"):
+            return Response(
+                {"error": f"Cannot update a campaign that is already '{campaign.status}'."},
+                status=400,
+            )
+
+        campaign.status = new_status
+        campaign.save(update_fields=["status", "updated_at"])
+
+        return Response({
+            "id":           campaign.id,
+            "name":         campaign.name,
+            "status":       campaign.status,
+            "scheduled_at": campaign.scheduled_at.isoformat() if campaign.scheduled_at else None,
+            "message":      f"Campaign has been {new_status}.",
         })
