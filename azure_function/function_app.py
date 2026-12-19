@@ -279,6 +279,91 @@ def refresh_campaign_status(cur, campaign_id: int, error_sample: str | None = No
         )
 
 
+def log_outbound_crm_message(
+    cur,
+    waba_phone_number_id: str,
+    phone_number: str,
+    template_name: str,
+    meta_message_id: str | None,
+) -> None:
+    """
+    Log the sent campaign template in CRM_customer / CRM_conversation / CRM_message
+    so it appears in the Chat/Inbox UI and receives live webhook status updates.
+    Uses a SAVEPOINT so any logging error never affects campaign delivery.
+    """
+    try:
+        cur.execute("SAVEPOINT sp_log_crm_msg")
+        normalized_phone = phone_number if str(phone_number).startswith("+") else f"+{phone_number}"
+        now_utc = datetime.now(timezone.utc)
+
+        # 1. Get or create Customer
+        cur.execute('SELECT id FROM "CRM_customer" WHERE phone = %s LIMIT 1', (normalized_phone,))
+        row = cur.fetchone()
+        if row:
+            customer_id = row[0]
+        else:
+            cur.execute(
+                'INSERT INTO "CRM_customer" (phone, name) VALUES (%s, %s) '
+                "ON CONFLICT (phone) DO UPDATE SET phone = EXCLUDED.phone RETURNING id",
+                (normalized_phone, normalized_phone),
+            )
+            customer_id = cur.fetchone()[0]
+
+        # 2. Look up ClientAccount (optional)
+        cur.execute(
+            'SELECT id FROM "CRM_clientaccount" WHERE phone_number_id = %s LIMIT 1',
+            (waba_phone_number_id,),
+        )
+        client_row = cur.fetchone()
+        client_id = client_row[0] if client_row else None
+
+        # 3. Get or create Conversation
+        cur.execute(
+            'SELECT id FROM "CRM_conversation" '
+            "WHERE customer_id = %s AND phone_number_id = %s LIMIT 1",
+            (customer_id, waba_phone_number_id),
+        )
+        conv_row = cur.fetchone()
+        if conv_row:
+            conversation_id = conv_row[0]
+        else:
+            cur.execute(
+                'INSERT INTO "CRM_conversation" '
+                "(customer_id, client_id, created_at, status, phone_number_id, bot_state, bot_metadata) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (customer_id, client_id, now_utc, "prospect", waba_phone_number_id, "INIT", "{}"),
+            )
+            conversation_id = cur.fetchone()[0]
+
+        # 4. Insert Message
+        cur.execute(
+            'INSERT INTO "CRM_message" '
+            "(conversation_id, client_id, customer_id, content, reply_of, timestamp, "
+            " direction, status, message_type, template_name, meta_message_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                conversation_id,
+                client_id,
+                customer_id,
+                f"[Template: {template_name}]",
+                "campaign",
+                now_utc,
+                "outbound",
+                "sent",
+                "template",
+                template_name,
+                meta_message_id,
+            ),
+        )
+        cur.execute("RELEASE SAVEPOINT sp_log_crm_msg")
+    except Exception as exc:
+        logging.warning("Could not log campaign message to CRM_message for %s: %s", phone_number, exc)
+        try:
+            cur.execute("ROLLBACK TO SAVEPOINT sp_log_crm_msg")
+        except Exception:
+            pass
+
+
 def _process_jaivik_batch(payload: dict) -> None:
     """Process a queued batch for Jaivik campaigns (CRM_jaivikcampaignhistory)."""
     campaign_run_id = payload.get("campaign_run_id")
@@ -366,6 +451,7 @@ def _process_jaivik_batch(payload: dict) -> None:
                     "WHERE id = %s",
                     (wamid_tag, datetime.now(timezone.utc), hist_id),
                 )
+                log_outbound_crm_message(cur, waba_phone_number_id, phone_number, template_name, msg_id)
                 sent_in_batch += 1
             else:
                 cur.execute(
@@ -528,6 +614,7 @@ def process_whatsapp_campaign(msg: func.QueueMessage) -> None:
                     "WHERE id = %s",
                     (msg_id, datetime.now(timezone.utc), rec_id),
                 )
+                log_outbound_crm_message(cur, waba_phone_number_id, phone_number, template_name, msg_id)
                 sent_in_batch += 1
             else:
                 cur.execute(
