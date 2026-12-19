@@ -355,7 +355,7 @@ def _process_jaivik_batch(payload: dict) -> None:
                 template_name=template_name,
                 language_code=language_code,
                 components=components,
-                use_appsecret_proof=False,
+                use_appsecret_proof=True,
             )
 
             if success:
