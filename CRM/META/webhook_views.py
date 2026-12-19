@@ -1321,15 +1321,17 @@ def _handle_status_update(status_payload: dict):
     if rec_updated:
         logger.info("[Webhook] CampaignRecipient status wamid=%s -> %s", wa_msg_id, new_status)
 
-    # 3. Update JaivikCampaignHistory status if matched by ID or wamid
-    # try:
-    #     from CRM.models import JaivikCampaignHistory
-    #     # Fast indexed or recent record filter to prevent locking/blocking the database
-    #     JaivikCampaignHistory.objects.filter(
-    #         error_message__contains=wa_msg_id
-    #     ).update(status=new_status.capitalize())
-    # except Exception as e:
-    #     logger.debug("[Webhook] Error updating JaivikCampaignHistory status: %s", e)
+    # 3. Update JaivikCampaignHistory status if matched by wamid
+    try:
+        from CRM.models import JaivikCampaignHistory
+        jaivik_update = {"status": new_status.capitalize()}
+        if err_text:
+            jaivik_update["error_message"] = f"wamid:{wa_msg_id} | {err_text}"
+        JaivikCampaignHistory.objects.filter(
+            error_message=f"wamid:{wa_msg_id}"
+        ).update(**jaivik_update)
+    except Exception as e:
+        logger.debug("[Webhook] Error updating JaivikCampaignHistory status: %s", e)
 
     # print(f"✅ DB Updated -> Message: {bool(updated)}, CampaignRecipient: {bool(rec_updated)}")
     # print(f"===================================================================\n")
