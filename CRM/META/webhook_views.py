@@ -1173,6 +1173,66 @@ class WhatsAppWebhookView(APIView):
                         )
 
                 # ── Process status updates ────────────────────────────────
+                if value.get("statuses") and phone_number_id == "1168578376348442":
+                    try:
+                        import hashlib
+                        import hmac
+                        import time
+                        import threading
+                        import requests
+
+                        insights_url = os.getenv(
+                            "INSIGHTS_WEBHOOK_URL",
+                            "https://insightsinstitute-fcdqe4gjcfe5c6gn.centralindia-01.azurewebsites.net/api/v1/whatsapp/webhook/",
+                        ).strip()
+                        insights_secret = os.getenv("INSIGHTS_WEBHOOK_SECRET", "").strip()
+                        raw_body = request.body or b""
+                        sig = request.META.get("HTTP_X_HUB_SIGNATURE_256", "")
+
+                        def forward_status_to_insights(body_bytes, meta_sig, target_url, forward_secret):
+                            try:
+                                if not target_url.startswith("https://"):
+                                    logger.error("[Webhook] Refusing to forward to non-HTTPS URL")
+                                    return
+
+                                headers = {
+                                    "Content-Type": "application/json",
+                                    "X-Forwarded-By": "JMS-CRM-Webhook",
+                                }
+                                if meta_sig:
+                                    headers["X-Hub-Signature-256"] = meta_sig
+
+                                if forward_secret:
+                                    ts = str(int(time.time()))
+                                    signed_payload = f"{ts}.".encode("utf-8") + body_bytes
+                                    fwd_sig = hmac.new(
+                                        forward_secret.encode("utf-8"),
+                                        signed_payload,
+                                        hashlib.sha256,
+                                    ).hexdigest()
+                                    headers["X-Forwarded-Timestamp"] = ts
+                                    headers["X-Forwarded-Signature-256"] = f"sha256={fwd_sig}"
+
+                                res = requests.post(
+                                    target_url,
+                                    data=body_bytes,
+                                    headers=headers,
+                                    timeout=(3, 5),
+                                    verify=True,
+                                    allow_redirects=False,
+                                )
+                                logger.info(f"[Webhook] Forwarded status to insights institute. Status: {res.status_code}")
+                            except Exception as e:
+                                logger.error(f"[Webhook] Forwarding status error to insights institute: {e}")
+
+                        threading.Thread(
+                            target=forward_status_to_insights,
+                            args=(raw_body, sig, insights_url, insights_secret),
+                            daemon=True,
+                        ).start()
+                    except Exception as e:
+                        logger.error(f"[Webhook] Failed to start status forwarding thread for insights institute: {e}")
+
                 for stat in value.get("statuses", []):
                     try:
                         _handle_status_update(stat)
