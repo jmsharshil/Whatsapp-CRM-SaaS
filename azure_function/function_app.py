@@ -23,18 +23,42 @@ META_SEND_DELAY_SECONDS = float(os.environ.get("META_SEND_DELAY_SECONDS", "0.25"
 
 def parse_conn_string(conn_str: str) -> dict:
     """
-    Supports both libpq key=value format ('host=... dbname=... user=... password=... sslmode=require')
-    and postgresql:// URI format.
+    Supports all common Azure PostgreSQL connection string formats:
+    1. URI: postgresql://user:pass@host:5432/dbname?sslmode=require
+    2. libpq space-separated: host=... dbname=... user=... password=... sslmode=require
+    3. Semicolon-separated (ADO.NET / Azure Portal): Server=...;Database=...;Port=5432;User Id=...;Password=...;
     """
-    conn_str = conn_str.strip()
+    conn_str = conn_str.strip().strip('"').strip("'")
     if conn_str.startswith("postgres://") or conn_str.startswith("postgresql://"):
         return {"dsn": conn_str}
 
+    # Split by ';' if semicolons are present, otherwise split by whitespace
+    parts = [p.strip() for p in conn_str.split(";")] if ";" in conn_str else conn_str.split()
+
+    key_map = {
+        "host": "host",
+        "server": "host",
+        "data source": "host",
+        "dbname": "dbname",
+        "database": "dbname",
+        "user": "user",
+        "user id": "user",
+        "userid": "user",
+        "uid": "user",
+        "username": "user",
+        "password": "password",
+        "pwd": "password",
+        "port": "port",
+        "sslmode": "sslmode",
+        "ssl mode": "sslmode",
+    }
+
     params = {}
-    for pair in conn_str.split():
+    for pair in parts:
         if "=" in pair:
             k, v = pair.split("=", 1)
-            params[k.strip()] = v.strip()
+            norm_key = key_map.get(k.strip().lower(), k.strip().lower())
+            params[norm_key] = v.strip().strip('"').strip("'")
     return params
 
 
