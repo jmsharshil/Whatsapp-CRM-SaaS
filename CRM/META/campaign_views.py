@@ -377,6 +377,7 @@ class CampaignListCreateView(APIView):
                 "name":          c.name,
                 "template_name": c.template_name,
                 "status":        c.status,
+                "scheduled_at":  c.scheduled_at.isoformat() if c.scheduled_at else None,
                 "total_count":   c.total_count,
                 "sent_count":    c.sent_count,
                 "failed_count":  c.failed_count,
