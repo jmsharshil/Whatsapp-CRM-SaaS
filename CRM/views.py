@@ -2504,7 +2504,99 @@ def _serialise_member(m):
     }
 
 
-def _serialise_client(client, *, tech_provider_token: str, fetch_meta: bool = True):
+def _get_active_campaigns_map():
+    """
+    Fetch all currently active (queued/running) campaigns in one query and
+    index them by phone_number_id, waba_id, and organization email (lowercase).
+    """
+    by_phone = {}
+    by_waba = {}
+    by_email = {}
+
+    try:
+        active_qs = (
+            Campaign.objects
+            .filter(status__in=["queued", "running"])
+            .select_related("organization", "organization__waba_account")
+            .order_by("-created_at")
+        )
+
+        for campaign in active_qs:
+            org = campaign.organization
+            if not org:
+                continue
+
+            if org.email:
+                email_key = org.email.strip().lower()
+                if email_key not in by_email:
+                    by_email[email_key] = campaign
+
+            try:
+                waba = org.waba_account
+            except WABAAccount.DoesNotExist:
+                waba = None
+
+            if waba:
+                if waba.phone_number_id and waba.phone_number_id not in by_phone:
+                    by_phone[waba.phone_number_id] = campaign
+                if waba.waba_id and waba.waba_id not in by_waba:
+                    by_waba[waba.waba_id] = campaign
+        # Also check Jaivik's dedicated campaign table (JaivikCampaignHistory)
+        try:
+            from .jaivik_views import JAIVIK_PHONE_NUMBER_ID
+            jaivik_phone_id = str(JAIVIK_PHONE_NUMBER_ID or "1232951769906831").strip()
+            if jaivik_phone_id and jaivik_phone_id not in by_phone:
+                latest_pending = (
+                    JaivikCampaignHistory.objects
+                    .filter(status__iexact="Pending")
+                    .exclude(campaign_run_id__isnull=True)
+                    .exclude(campaign_run_id="")
+                    .order_by("-sent_at")
+                    .values("campaign_run_id")
+                    .first()
+                )
+                if latest_pending:
+                    run_id = latest_pending["campaign_run_id"]
+                    counts = JaivikCampaignHistory.objects.filter(campaign_run_id=run_id).aggregate(
+                        total_count=Count("id"),
+                        sent_count=Count("id", filter=Q(status__iexact="Sent")),
+                        failed_count=Count("id", filter=Q(status__iexact="Failed")),
+                    )
+                    sent_c = counts.get("sent_count") or 0
+                    failed_c = counts.get("failed_count") or 0
+                    total_c = counts.get("total_count") or 0
+                    by_phone[jaivik_phone_id] = {
+                        "id":           run_id,
+                        "name":         "Jaivik Broadcast",
+                        "status":       "running" if (sent_c > 0 or failed_c > 0) else "queued",
+                        "sent_count":   sent_c,
+                        "failed_count": failed_c,
+                        "total_count":  total_c,
+                    }
+        except Exception as exc:
+            logger.warning("Failed to fetch active Jaivik campaign for tech provider dashboard: %s", exc)
+    except Exception as exc:
+        logger.warning("Failed to fetch active campaigns for tech provider dashboard: %s", exc)
+
+    return {"by_phone": by_phone, "by_waba": by_waba, "by_email": by_email}
+
+
+def _match_active_campaign(client, active_map):
+    """Resolve the active Campaign for a ClientAccount, if any."""
+    if not active_map:
+        return None
+    if client.phone_number_id and client.phone_number_id in active_map["by_phone"]:
+        return active_map["by_phone"][client.phone_number_id]
+    if client.waba_id and client.waba_id in active_map["by_waba"]:
+        return active_map["by_waba"][client.waba_id]
+    if client.email:
+        email_key = client.email.strip().lower()
+        if email_key in active_map["by_email"]:
+            return active_map["by_email"][email_key]
+    return None
+
+
+def _serialise_client(client, *, tech_provider_token: str, fetch_meta: bool = True, active_campaign=None):
     """
     Build full client payload for TechProviderClients.jsx.
 
@@ -2513,27 +2605,43 @@ def _serialise_client(client, *, tech_provider_token: str, fetch_meta: bool = Tr
     """
     members = [_serialise_member(m) for m in client.members.all()]
 
+    active_campaign_data = None
+    if active_campaign is not None:
+        if isinstance(active_campaign, dict):
+            active_campaign_data = active_campaign
+        else:
+            active_campaign_data = {
+                "id":           active_campaign.id,
+                "name":         active_campaign.name,
+                "status":       active_campaign.status,
+                "sent_count":   active_campaign.sent_count,
+                "failed_count": active_campaign.failed_count,
+                "total_count":  active_campaign.total_count,
+            }
+
     payload = {
         # DB fields
-        "id":             client.id,
-        "name":           client.name,
-        "email":          client.email,
-        "website":        client.website,
-        "industry":       client.industry,
-        "status":         client.status,           # CRM: pending/active/suspended
-        "waba_connected": client.waba_connected(),  # True if waba_id+phone_number_id+access_token
-        "waba_id":        client.waba_id,
-        "waba_name":      client.waba_name,
-        "phone_number":   client.phone_number,
-        "phone_number_id": client.phone_number_id,
-        "member_count":   len(members),
-        "members":        members,
-        "daily_messages":   getattr(client, 'daily_messages', 0),
-        "weekly_messages":  getattr(client, 'weekly_messages', 0),
-        "monthly_messages": getattr(client, 'monthly_messages', 0),
-        "total_messages":   getattr(client, 'total_messages', 0),
-        "created_at":     client.created_at.isoformat(),
-        "updated_at":     client.updated_at.isoformat(),
+        "id":                  client.id,
+        "name":                client.name,
+        "email":               client.email,
+        "website":             client.website,
+        "industry":            client.industry,
+        "status":              client.status,           # CRM: pending/active/suspended
+        "waba_connected":      client.waba_connected(),  # True if waba_id+phone_number_id+access_token
+        "waba_id":             client.waba_id,
+        "waba_name":           client.waba_name,
+        "phone_number":        client.phone_number,
+        "phone_number_id":     client.phone_number_id,
+        "member_count":        len(members),
+        "members":             members,
+        "daily_messages":      getattr(client, 'daily_messages', 0),
+        "weekly_messages":     getattr(client, 'weekly_messages', 0),
+        "monthly_messages":    getattr(client, 'monthly_messages', 0),
+        "total_messages":      getattr(client, 'total_messages', 0),
+        "is_campaign_running": active_campaign_data is not None,
+        "active_campaign":     active_campaign_data,
+        "created_at":          client.created_at.isoformat(),
+        "updated_at":          client.updated_at.isoformat(),
     }
 
     # Live Meta fields — merged in
@@ -2596,17 +2704,25 @@ class TechProviderClientListView(APIView):
         if search:
             qs = qs.filter(name__icontains=search) | qs.filter(email__icontains=search)
 
+        active_campaigns_map = _get_active_campaigns_map()
+
         clients_data = [
-            _serialise_client(c, tech_provider_token=tech_token, fetch_meta=fetch_meta)
+            _serialise_client(
+                c,
+                tech_provider_token=tech_token,
+                fetch_meta=fetch_meta,
+                active_campaign=_match_active_campaign(c, active_campaigns_map),
+            )
             for c in qs
         ]
 
         all_clients = org.clients.all()
         summary = {
-            "total":     all_clients.count(),
-            "active":    all_clients.filter(status="active").count(),
-            "pending":   all_clients.filter(status="pending").count(),
-            "suspended": all_clients.filter(status="suspended").count(),
+            "total":             all_clients.count(),
+            "active":            all_clients.filter(status="active").count(),
+            "pending":           all_clients.filter(status="pending").count(),
+            "suspended":         all_clients.filter(status="suspended").count(),
+            "running_campaigns": sum(1 for c in clients_data if c.get("is_campaign_running")),
         }
 
         return Response({
@@ -2662,7 +2778,13 @@ class TechProviderClientDetailView(APIView):
         if err:
             return err
 
-        data = _serialise_client(client, tech_provider_token=tech_token, fetch_meta=True)
+        active_campaigns_map = _get_active_campaigns_map()
+        data = _serialise_client(
+            client,
+            tech_provider_token=tech_token,
+            fetch_meta=True,
+            active_campaign=_match_active_campaign(client, active_campaigns_map),
+        )
         # Extra fields only in detail view
         data["phone_number_id"] = client.phone_number_id
         data["business_id"]     = client.business_id
