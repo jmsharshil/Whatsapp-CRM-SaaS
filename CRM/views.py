@@ -2935,160 +2935,239 @@ class TechProviderAuditLogListView(APIView):
         if not org:
             return Response({"error": "Tech provider access required"}, status=403)
 
-        from CRM.models import AuditLog
+        from CRM.models import AuditLog, ClientAccount, ClientMember
         from django.db.models import Count, Q
-
-        qs = (
-            AuditLog.objects
-            .select_related("client", "tech_provider", "actor")
-            .all()
-        )
-
-        # Client filter (path pk takes priority over query param)
-        client_id = pk if pk is not None else request.query_params.get("client_id")
-        if client_id is not None and str(client_id).lower() not in ("", "all"):
-            if str(client_id).lower() == "unassigned":
-                qs = qs.filter(client__isnull=True)
-            elif str(client_id).isdigit():
-                cid = int(client_id)
-                from CRM.models import ClientAccount
-                client_name = ClientAccount.objects.filter(pk=cid).values_list("name", flat=True).first()
-                if client_name:
-                    qs = qs.filter(
-                        Q(client_id=cid)
-                        | (Q(client__isnull=True) & Q(tech_provider__name__iexact=client_name))
-                    )
-                else:
-                    qs = qs.filter(client_id=cid)
-
-        category = (request.query_params.get("category") or "").strip()
-        if category:
-            qs = qs.filter(category=category)
-
-        action = (request.query_params.get("action") or "").strip()
-        if action:
-            qs = qs.filter(action__icontains=action)
-
-        status_code_param = (request.query_params.get("status_code") or "").strip()
-        if status_code_param.isdigit():
-            qs = qs.filter(status_code=int(status_code_param))
-
-        search = (request.query_params.get("search") or "").strip()
-        if search:
-            search_q = (
-                Q(actor_email__icontains=search)
-                | Q(path__icontains=search)
-                | Q(action__icontains=search)
-                | Q(client__name__icontains=search)
-                | Q(tech_provider__name__icontains=search)
-                | Q(ip_address__icontains=search)
-                | Q(device__icontains=search)
-            )
-            if search.isdigit():
-                search_q |= Q(status_code=int(search))
-            qs = qs.filter(search_q)
-
         from django.utils.dateparse import parse_date
 
-        date_from = (request.query_params.get("date_from") or "").strip()
-        if date_from:
-            parsed_from = parse_date(date_from)
-            if not parsed_from:
-                return Response({"error": "Invalid date_from format. Use YYYY-MM-DD."}, status=400)
-            qs = qs.filter(created_at__date__gte=parsed_from)
-
-        date_to = (request.query_params.get("date_to") or "").strip()
-        if date_to:
-            parsed_to = parse_date(date_to)
-            if not parsed_to:
-                return Response({"error": "Invalid date_to format. Use YYYY-MM-DD."}, status=400)
-            qs = qs.filter(created_at__date__lte=parsed_to)
-
-        # Client-wise summary counts for sidebar/filter dropdown
-        client_summary_rows = (
-            qs.values("client_id", "client__name", "client__phone_number_id")
-            .annotate(log_count=Count("id"))
-            .order_by("-log_count")
-        )
-        clients_summary = [
-            {
-                "client_id": row["client_id"],
-                "client_name": row["client__name"] or "TechProvider / Unassigned",
-                "phone_number_id": row["client__phone_number_id"],
-                "log_count": row["log_count"],
-            }
-            for row in client_summary_rows
-        ]
-
-        total_count = qs.count()
         try:
-            page = max(1, int(request.query_params.get("page", 1)))
-        except ValueError:
-            page = 1
-        try:
-            page_size = min(200, max(1, int(request.query_params.get("page_size", 50))))
-        except ValueError:
-            page_size = 50
-
-        offset = (page - 1) * page_size
-        logs = qs[offset : offset + page_size]
-
-        def _serialize(log):
-            display_name = (
-                log.client.name
-                if log.client
-                else (log.tech_provider.name if log.tech_provider else "TechProvider / Unassigned")
+            qs = (
+                AuditLog.objects
+                .select_related("client", "tech_provider", "actor")
+                .all()
             )
-            return {
-                "id": log.id,
-                "client_id": log.client_id,
-                "client_name": display_name,
-                "client_phone_number_id": log.client.phone_number_id if log.client else None,
-                "organization_id": log.tech_provider_id,
-                "organization_name": log.tech_provider.name if log.tech_provider else None,
-                "actor_id": log.actor_id,
-                "actor_email": log.actor_email,
-                "action": log.action,
-                "category": log.category,
-                "method": log.method,
-                "path": log.path,
-                "status_code": log.status_code,
-                "ip_address": log.ip_address,
-                "device": log.device,
-                "user_agent": log.user_agent,
-                "metadata": log.metadata,
-                "created_at": log.created_at.isoformat() if log.created_at else None,
-            }
 
-        serialized = [_serialize(log) for log in logs]
+            # Client filter (path pk takes priority over query param)
+            client_id = pk if pk is not None else request.query_params.get("client_id")
+            if client_id is not None and str(client_id).strip().lower() not in ("", "all"):
+                client_id_str = str(client_id).strip()
+                if client_id_str.lower() == "unassigned":
+                    qs = qs.filter(client__isnull=True)
+                elif client_id_str.isdigit():
+                    cid = int(client_id_str)
+                    # Enforce tenant isolation: client must belong to this tech provider
+                    client_obj = ClientAccount.objects.filter(pk=cid, tech_provider=org).first()
+                    if not client_obj:
+                        return Response({"error": "Client not found"}, status=404)
 
-        if (request.query_params.get("group_by") or "").strip().lower() == "client":
-            grouped = {}
-            for item in serialized:
-                key = str(item["client_id"]) if item["client_id"] is not None else "unassigned"
-                if key not in grouped:
-                    grouped[key] = {
-                        "client_id": item["client_id"],
-                        "client_name": item["client_name"],
-                        "client_phone_number_id": item["client_phone_number_id"],
-                        "logs": [],
-                    }
-                grouped[key]["logs"].append(item)
+                    related_q = Q(pk=cid)
+                    if client_obj.email:
+                        related_q |= Q(email__iexact=client_obj.email.strip())
+                    if client_obj.waba_id:
+                        related_q |= Q(waba_id=client_obj.waba_id.strip())
+                    if client_obj.phone_number_id:
+                        related_q |= Q(phone_number_id=client_obj.phone_number_id.strip())
+
+                    related_clients = list(
+                        ClientAccount.objects.filter(tech_provider=org)
+                        .filter(related_q)
+                        .values("id", "name", "email")
+                    )
+                    related_ids = [c["id"] for c in related_clients]
+                    related_names = {c["name"].strip() for c in related_clients if c["name"]}
+                    related_emails = {c["email"].strip() for c in related_clients if c["email"]}
+
+                    member_emails = (
+                        ClientMember.objects.filter(client_id__in=related_ids)
+                        .exclude(user__email="")
+                        .values_list("user__email", flat=True)
+                    )
+                    for em in member_emails:
+                        if em and em.strip():
+                            related_emails.add(em.strip())
+
+                    # Enforce client isolation: never include logs explicitly tagged to another client
+                    client_filter = Q(client_id__in=related_ids)
+                    for email in related_emails:
+                        client_filter |= (Q(client__isnull=True) & Q(actor_email__iexact=email))
+                    for name in related_names:
+                        client_filter |= (Q(client__isnull=True) & Q(tech_provider__name__iexact=name))
+
+                    qs = qs.filter(client_filter)
+                else:
+                    return Response({"error": "Invalid client_id"}, status=400)
+
+            category = (request.query_params.get("category") or "").strip()
+            if category:
+                qs = qs.filter(category=category)
+
+            action = (request.query_params.get("action") or "").strip()
+            if action:
+                qs = qs.filter(action__icontains=action)
+
+            status_code_param = (request.query_params.get("status_code") or "").strip()
+            if status_code_param:
+                if not status_code_param.isdigit():
+                    return Response({"error": "Invalid status_code"}, status=400)
+                qs = qs.filter(status_code=int(status_code_param))
+
+            search = (request.query_params.get("search") or "").strip()
+            if search:
+                search_q = (
+                    Q(actor_email__icontains=search)
+                    | Q(path__icontains=search)
+                    | Q(action__icontains=search)
+                    | Q(client__name__icontains=search)
+                    | Q(tech_provider__name__icontains=search)
+                    | Q(ip_address__icontains=search)
+                    | Q(device__icontains=search)
+                )
+                if search.isdigit():
+                    search_q |= Q(status_code=int(search))
+                qs = qs.filter(search_q)
+
+            date_from = (request.query_params.get("date_from") or "").strip()
+            if date_from:
+                parsed_from = parse_date(date_from)
+                if not parsed_from:
+                    return Response({"error": "Invalid date_from format. Use YYYY-MM-DD."}, status=400)
+                qs = qs.filter(created_at__date__gte=parsed_from)
+
+            date_to = (request.query_params.get("date_to") or "").strip()
+            if date_to:
+                parsed_to = parse_date(date_to)
+                if not parsed_to:
+                    return Response({"error": "Invalid date_to format. Use YYYY-MM-DD."}, status=400)
+                qs = qs.filter(created_at__date__lte=parsed_to)
+
+            # Client-wise summary counts for sidebar/filter dropdown
+            # Merge duplicate client entries sharing the same email, waba_id, or phone_number_id
+            client_summary_rows = (
+                qs.values(
+                    "client_id",
+                    "client__name",
+                    "client__phone_number_id",
+                    "client__email",
+                    "client__waba_id",
+                )
+                .annotate(log_count=Count("id"))
+                .order_by("-log_count")
+            )
+            merged_clients = []
+            key_to_idx = {}
+            for row in client_summary_rows:
+                cid_val = row["client_id"]
+                if cid_val is None:
+                    merged_clients.append({
+                        "client_id": None,
+                        "client_name": "TechProvider / Unassigned",
+                        "phone_number_id": None,
+                        "log_count": row["log_count"],
+                    })
+                    continue
+
+                email_key = f"email:{row['client__email'].strip().lower()}" if row.get("client__email") else None
+                waba_key = f"waba:{row['client__waba_id'].strip()}" if row.get("client__waba_id") else None
+                phone_key = f"phone:{row['client__phone_number_id'].strip()}" if row.get("client__phone_number_id") else None
+                keys = [k for k in (email_key, waba_key, phone_key) if k]
+
+                existing_idx = None
+                for k in keys:
+                    if k in key_to_idx:
+                        existing_idx = key_to_idx[k]
+                        break
+
+                if existing_idx is not None:
+                    merged_clients[existing_idx]["log_count"] += row["log_count"]
+                    if not merged_clients[existing_idx]["phone_number_id"] and row["client__phone_number_id"]:
+                        merged_clients[existing_idx]["phone_number_id"] = row["client__phone_number_id"]
+                    for k in keys:
+                        key_to_idx[k] = existing_idx
+                else:
+                    idx = len(merged_clients)
+                    merged_clients.append({
+                        "client_id": cid_val,
+                        "client_name": row["client__name"] or "TechProvider / Unassigned",
+                        "phone_number_id": row["client__phone_number_id"],
+                        "log_count": row["log_count"],
+                    })
+                    for k in keys:
+                        key_to_idx[k] = idx
+
+            clients_summary = sorted(merged_clients, key=lambda x: x["log_count"], reverse=True)
+
+            total_count = qs.count()
+            try:
+                page = max(1, int(request.query_params.get("page", 1)))
+            except (TypeError, ValueError):
+                page = 1
+            try:
+                page_size = min(200, max(1, int(request.query_params.get("page_size", 50))))
+            except (TypeError, ValueError):
+                page_size = 50
+
+            offset = (page - 1) * page_size
+            logs = qs[offset : offset + page_size]
+
+            def _serialize(log):
+                display_name = (
+                    log.client.name
+                    if log.client
+                    else (log.tech_provider.name if log.tech_provider else "TechProvider / Unassigned")
+                )
+                return {
+                    "id": log.id,
+                    "client_id": log.client_id,
+                    "client_name": display_name,
+                    "client_phone_number_id": log.client.phone_number_id if log.client else None,
+                    "organization_id": log.tech_provider_id,
+                    "organization_name": log.tech_provider.name if log.tech_provider else None,
+                    "actor_id": log.actor_id,
+                    "actor_email": log.actor_email,
+                    "action": log.action,
+                    "category": log.category,
+                    "method": log.method,
+                    "path": log.path,
+                    "status_code": log.status_code,
+                    "ip_address": log.ip_address,
+                    "device": log.device,
+                    "user_agent": log.user_agent,
+                    "metadata": log.metadata,
+                    "created_at": log.created_at.isoformat() if log.created_at else None,
+                }
+
+            serialized = [_serialize(log) for log in logs]
+
+            if (request.query_params.get("group_by") or "").strip().lower() == "client":
+                grouped = {}
+                for item in serialized:
+                    key = str(item["client_id"]) if item["client_id"] is not None else "unassigned"
+                    if key not in grouped:
+                        grouped[key] = {
+                            "client_id": item["client_id"],
+                            "client_name": item["client_name"],
+                            "client_phone_number_id": item["client_phone_number_id"],
+                            "logs": [],
+                        }
+                    grouped[key]["logs"].append(item)
+                return Response({
+                    "count": total_count,
+                    "page": page,
+                    "page_size": page_size,
+                    "clients_summary": clients_summary,
+                    "grouped_by_client": list(grouped.values()),
+                })
+
             return Response({
                 "count": total_count,
                 "page": page,
                 "page_size": page_size,
                 "clients_summary": clients_summary,
-                "grouped_by_client": list(grouped.values()),
+                "results": serialized,
             })
-
-        return Response({
-            "count": total_count,
-            "page": page,
-            "page_size": page_size,
-            "clients_summary": clients_summary,
-            "results": serialized,
-        })
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Error fetching tech provider audit logs")
+            return Response({"error": "Failed to fetch audit logs"}, status=500)
 
 
 def _authenticate_client(request):
