@@ -3538,10 +3538,20 @@ def jaivik_campaign_view(request):
         run_id = str(uuid.uuid4())
             
         contact_list_id = (request.POST.get("contact_list_id") or request.GET.get("contact_list_id") or "").strip()
-        if contact_list_id and contact_list_id.isdigit():
-            contacts = JaivikContact.objects.filter(contact_list_id=int(contact_list_id))
-        else:
-            contacts = JaivikContact.objects.all()
+        if not contact_list_id or not contact_list_id.isdigit():
+            err_msg = "contact_list_id is required to run a campaign. Please select a contact list and try again."
+            if is_api:
+                return JsonResponse({"error": err_msg}, status=400)
+            messages.error(request, err_msg)
+            return redirect('/jaivik-template/?step=campaignTab#campaignTab')
+
+        contacts = JaivikContact.objects.filter(contact_list_id=int(contact_list_id))
+        if not contacts.exists():
+            err_msg = f"No contacts found for contact_list_id={contact_list_id}."
+            if is_api:
+                return JsonResponse({"error": err_msg}, status=400)
+            messages.error(request, err_msg)
+            return redirect('/jaivik-template/?step=campaignTab#campaignTab')
         count = 0
         errors = []
         import base64
