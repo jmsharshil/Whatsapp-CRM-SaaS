@@ -5,7 +5,7 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
-rk_voyagers_PHONE_NUMBER_ID = "626793330522818"
+rk_voyagers_PHONE_NUMBER_ID = "1511776472021976"
 META_SEND_URL = "https://graph.facebook.com/v22.0/{phone_id}/messages"
 
 def _meta_post_rk_voyagers(payload: dict) -> bool:
