@@ -118,6 +118,8 @@ from CRM.mahindra_views import handle_mahindra_message
 from CRM.mahindra_utils import mahindra_PHONE_NUMBER_ID
 from CRM.rk_voyagers_views import handle_rk_voyagers_message
 from CRM.rk_voyagers_utils import rk_voyagers_PHONE_NUMBER_ID
+from CRM.trutaskfin_views import handle_trutaskfin_message
+from CRM.trutaskfin_utils import TRUTASKFIN_PHONE_NUMBER_ID
 from CRM.khodiyar_seasonal_views import handle_khodiyar_seasonal_message, KHODIYAR_SEASONAL_PHONE_NUMBER_ID
 from CRM.shreys_views import handle_shreys_message, handle_shreys_status_update
 from CRM.shreys_utils import shreys_PHONE_NUMBER_ID, SHREYS_PHONE_NUMBER_IDS
@@ -895,6 +897,7 @@ class WhatsAppWebhookView(APIView):
                         veda_hyundai_phone_id = veda_hyundai_PHONE_NUMBER_ID
                         mahindra_phone_id = mahindra_PHONE_NUMBER_ID
                         rk_voyagers_phone_id = rk_voyagers_PHONE_NUMBER_ID
+                        trutaskfin_phone_id = TRUTASKFIN_PHONE_NUMBER_ID
                         khodiyar_phone_id = KHODIYAR_SEASONAL_PHONE_NUMBER_ID
                         shreys_phone_id = shreys_PHONE_NUMBER_ID
                         jmstechnova_phone_id = JMSTECHNOVA_PHONE_NUMBER_ID
@@ -1003,6 +1006,9 @@ class WhatsAppWebhookView(APIView):
                         elif rk_voyagers_phone_id and phone_number_id == rk_voyagers_phone_id:
                             logger.info("[Webhook] Routing message to RK Voyagers Bot")
                             handle_rk_voyagers_message(msg, contacts[0] if contacts else {})
+                        elif trutaskfin_phone_id and phone_number_id == trutaskfin_phone_id:
+                            logger.info("[Webhook] Routing message to Trutaskfin Bot")
+                            handle_trutaskfin_message(msg, contacts[0] if contacts else {})
                         elif khodiyar_phone_id and phone_number_id == khodiyar_phone_id:
                             logger.info("[Webhook] Routing message to Khodiyar Seasonal Handler (Phone ID: %s)", phone_number_id)
                             handle_khodiyar_seasonal_message(msg, contacts[0] if contacts else {})

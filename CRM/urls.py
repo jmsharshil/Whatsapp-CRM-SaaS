@@ -10,6 +10,7 @@ from CRM.jmschatagents_views import *
 from CRM.gigatel_views import GigatelDataExportView
 import CRM.gigatel_views
 from CRM.globestar_views import GlobestarDataAPIView
+from CRM.trutaskfin_views import TrutaskfinDataAPIView, TrutaskfinLogOutboundAPIView
 from CRM.navratri_views import NavratriRegistrationAPIView
 from CRM.jms_campaign_views import JMSCampaignUploadView, JMSCampaignHistoryView, JMSCampaignListView, jms_campaign_ui_view, JMSCSVUploadView, JMSCSVListView
 from CRM.icemake_views import IceMakeDataAPIView
@@ -105,6 +106,10 @@ path("api/templates/analytics/",     MetaTemplateAnalyticsView.as_view(), name="
     
     # ── Globestar ─────────────────────────────────────────────────────────────
     path("api/globestar/data/", GlobestarDataAPIView.as_view(), name="globestar-data"),
+
+    # ── Trutaskfin ────────────────────────────────────────────────────────────
+    path("api/trutaskfin/data/", TrutaskfinDataAPIView.as_view(), name="trutaskfin-data"),
+    path("api/trutaskfin/log-outbound/", TrutaskfinLogOutboundAPIView.as_view(), name="trutaskfin-log-outbound"),
 
     # ── Ice Make ──────────────────────────────────────────────────────────────
     path("api/icemake/data/", IceMakeDataAPIView.as_view(), name="icemake-data"),
