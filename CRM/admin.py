@@ -33,9 +33,27 @@ class CustomerAdmin(admin.ModelAdmin):
     search_fields = ['phone', 'name']
     list_display = ['name', 'phone']
 
+class ConversationAdmin(admin.ModelAdmin):
+    list_display = ['id', 'customer', 'client', 'phone_number_id', 'status', 'created_at']
+    list_filter = ['status', 'client', 'phone_number_id', 'created_at']
+    search_fields = ['customer__name', 'customer__phone', 'phone_number_id', 'client__name', 'client_name']
+    ordering = ['-created_at']
+
+
+class MessageAdmin(admin.ModelAdmin):
+    list_display = ['id', 'customer', 'direction', 'message_type', 'status', 'phone_number_id_display', 'client', 'timestamp']
+    list_filter = ['direction', 'status', 'message_type', 'client', 'conversation__phone_number_id', 'timestamp']
+    search_fields = ['customer__name', 'customer__phone', 'content', 'meta_message_id', 'conversation__phone_number_id', 'template_name']
+    ordering = ['-timestamp']
+
+    @admin.display(description='Phone Number ID', ordering='conversation__phone_number_id')
+    def phone_number_id_display(self, obj):
+        return obj.conversation.phone_number_id if obj.conversation else None
+
+
 admin.site.register(Customer, CustomerAdmin)
-admin.site.register(Message)
-admin.site.register(Conversation)
+admin.site.register(Message, MessageAdmin)
+admin.site.register(Conversation, ConversationAdmin)
 admin.site.register(User, CustomUserAdmin)
 admin.site.register(EmailVerificationCode)
 admin.site.register(Organization)
