@@ -1002,7 +1002,7 @@ class WhatsAppWebhookView(APIView):
                             handle_mahindra_message(msg)
                         elif rk_voyagers_phone_id and phone_number_id == rk_voyagers_phone_id:
                             logger.info("[Webhook] Routing message to RK Voyagers Bot")
-                            handle_rk_voyagers_message(msg)
+                            handle_rk_voyagers_message(msg, contacts[0] if contacts else {})
                         elif khodiyar_phone_id and phone_number_id == khodiyar_phone_id:
                             logger.info("[Webhook] Routing message to Khodiyar Seasonal Handler (Phone ID: %s)", phone_number_id)
                             handle_khodiyar_seasonal_message(msg, contacts[0] if contacts else {})

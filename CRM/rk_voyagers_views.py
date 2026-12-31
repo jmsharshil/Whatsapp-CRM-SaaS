@@ -70,10 +70,11 @@ def download_media_from_whatsapp(media_id: str, access_token: str) -> str:
         logger.error("[rk_voyagers] Error downloading media: %s", e)
         return ""
 
-def handle_rk_voyagers_message(msg: dict):
+def handle_rk_voyagers_message(msg: dict, contact: dict = None):
     number   = msg.get("from", "")
     msg_id   = msg.get("id", "")
     msg_type = msg.get("type", "text")
+    profile_name = (contact or {}).get("profile", {}).get("name", "").strip()
 
     body = ""
     display_body = ""
@@ -127,10 +128,10 @@ def handle_rk_voyagers_message(msg: dict):
         contacts = msg.get("contacts", [])
         c_list = []
         for c in contacts:
-            c_name = c.get("name", {}).get("formatted_name", "Unknown")
             phones = c.get("phones", [])
             c_phone = phones[0].get("phone", "") if phones else ""
-            c_list.append(f"{c_name} ({c_phone})" if c_phone else c_name)
+            c_name = c.get("name", {}).get("formatted_name") or c_phone
+            c_list.append(f"{c_name} ({c_phone})" if (c_phone and c_name != c_phone) else (c_name or c_phone))
         
         body = "👤 Contact: " + ", ".join(c_list)
         display_body = body
@@ -142,7 +143,17 @@ def handle_rk_voyagers_message(msg: dict):
     logger.info("[rk_voyagers DEBUG] msg payload: %s", json.dumps(msg))
     logger.info("[rk_voyagers] from=%s type=%s body=%r display_body=%r id=%s", number, msg_type, body, display_body, msg_id)
 
-    customer_obj, _ = Customer.objects.get_or_create(phone=number, defaults={'name': number})
+    customer_obj, created = Customer.objects.get_or_create(
+        phone=number,
+        defaults={'name': profile_name or number}
+    )
+    if not created:
+        if profile_name and customer_obj.name in ("", customer_obj.phone, "Unknown"):
+            customer_obj.name = profile_name
+            customer_obj.save(update_fields=["name"])
+        elif customer_obj.name in ("", "Unknown"):
+            customer_obj.name = number
+            customer_obj.save(update_fields=["name"])
     rk_phone_id = rk_voyagers_PHONE_NUMBER_ID
     client_account_obj = ClientAccount.objects.filter(phone_number_id=rk_phone_id).first()
 
@@ -185,8 +196,10 @@ class RkVoyagersWebhookView(APIView):
                         
                         # Handle inbound messages
                         if "messages" in value:
+                            contacts = value.get("contacts", [])
+                            contact = contacts[0] if contacts else {}
                             for msg in value["messages"]:
-                                handle_rk_voyagers_message(msg)
+                                handle_rk_voyagers_message(msg, contact)
                                 
                         # Handle message statuses
                         if "statuses" in value:
