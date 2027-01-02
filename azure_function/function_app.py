@@ -293,7 +293,13 @@ def log_outbound_crm_message(
     """
     try:
         cur.execute("SAVEPOINT sp_log_crm_msg")
-        normalized_phone = phone_number if str(phone_number).startswith("+") else f"+{phone_number}"
+        digits = "".join(ch for ch in str(phone_number or "") if ch.isdigit())
+        if len(digits) == 10:
+            normalized_phone = f"+91{digits}"
+        elif digits:
+            normalized_phone = f"+{digits}"
+        else:
+            normalized_phone = str(phone_number or "")
         now_utc = datetime.now(timezone.utc)
 
         # 1. Get or create Customer

@@ -1962,19 +1962,11 @@ class MetaCustomerListView(APIView):
             )
 
         # Annotate non-campaign messages
-        qs = qs.annotate(
-            non_campaign_msgs=Count('messages', filter=Q(messages__direction="inbound"))
-        )
-        
         # ── Optional query filters ────────────────────────────────────────────
         number    = request.query_params.get("number",    "").strip()
         from_date = request.query_params.get("from_date", "").strip()
         to_date   = request.query_params.get("to_date",   "").strip()
         status    = request.query_params.get("status",    "").strip()
-
-        if not number:
-            # Only filter out campaign-only conversations if we are NOT searching by number
-            qs = qs.filter(non_campaign_msgs__gt=0)
             
         qs = qs.annotate(
             last_msg_time=Max('messages__timestamp')
@@ -2014,8 +2006,14 @@ class MetaCustomerListView(APIView):
                 qs = qs.filter(status=status)
 
         # ── Pagination ────────────────────────────────────────────────────────
-        page_size = int(request.query_params.get("page_size", 20))
-        page_num  = int(request.query_params.get("page", 1))
+        try:
+            page_size = min(max(int(request.query_params.get("page_size", 20)), 1), 100)
+        except (TypeError, ValueError):
+            page_size = 20
+        try:
+            page_num = max(int(request.query_params.get("page", 1)), 1)
+        except (TypeError, ValueError):
+            page_num = 1
         paginator = Paginator(qs, page_size)
         page      = paginator.get_page(page_num)
 
@@ -2074,7 +2072,7 @@ class MetaConversationMessageListView(APIView):
             return Response({"detail": "No organization found."}, status=400)
 
         try:
-            conv = Conversation.objects.select_related("client").get(id=conversation_id)
+            conv = Conversation.objects.select_related("client", "customer").get(id=conversation_id)
         except Conversation.DoesNotExist:
             return Response({"error": "Conversation not found"}, status=404)
 
@@ -2101,6 +2099,36 @@ class MetaConversationMessageListView(APIView):
             else:
                 return Response({"error": "Unauthorized"}, status=403)
 
+        conv_ids = [conv.id]
+        try:
+            if conv.customer and conv.customer.phone:
+                digits = "".join(ch for ch in str(conv.customer.phone) if ch.isdigit())
+                if len(digits) >= 10:
+                    last10 = digits[-10:]
+                    phone_variants = {
+                        conv.customer.phone,
+                        f"+91{last10}",
+                        f"+{last10}",
+                        f"91{last10}",
+                        last10,
+                    }
+                    conv_pid = conv.phone_number_id or (conv.client.phone_number_id if conv.client else None)
+                    if conv_pid or conv.client_id:
+                        sibling_qs = Conversation.objects.filter(customer__phone__in=phone_variants)
+                        if conv_pid:
+                            sibling_qs = sibling_qs.filter(
+                                Q(phone_number_id=conv_pid) | Q(client__phone_number_id=conv_pid)
+                            )
+                        else:
+                            sibling_qs = sibling_qs.filter(client_id=conv.client_id)
+                        matched_ids = list(sibling_qs.values_list("id", flat=True))
+                        if matched_ids:
+                            conv_ids = matched_ids
+        except Exception as e:
+            logger.warning("Failed to resolve sibling conversations for conv %s: %s", conv.id, e)
+            conv_ids = [conv.id]
+
+        msg_qs = Message.objects.filter(conversation_id__in=conv_ids).order_by("timestamp")
         messages = [
             {
                 "id": m.id, 
@@ -2112,7 +2140,7 @@ class MetaConversationMessageListView(APIView):
                 "direction": m.direction,
                 "message_type": m.message_type,
             }
-            for m in conv.messages.order_by("timestamp")
+            for m in msg_qs
         ]
         return Response({
             "conversationId": conv.id,
